@@ -18748,5 +18748,76 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
   })();
   </script>
 
+<!-- ==================== TABLET FULLSCREEN ADD-ON ==================== -->
+  <script id="mbns-fullscreen-addon">
+  (() => {
+    'use strict';
+
+    const api = window.__MBNS_API__;
+
+    // 1. ヘッダー左（プロジェクト名のすぐ右隣）に全画面ボタンを追加
+    const fsBtn = document.createElement('button');
+    fsBtn.type = 'button';
+    fsBtn.id = 'btn-fs-toggle';
+    fsBtn.className = 'flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#35353d] border border-[#3f3f46] text-slate-200 font-semibold text-xs shrink-0 transition';
+    fsBtn.title = 'タブレット・PCで全画面表示を切り替え';
+    fsBtn.textContent = '⛶ 全画面';
+
+    const projBtn = document.getElementById('btn-project-mgr');
+    if (projBtn && projBtn.parentElement) {
+      projBtn.parentElement.insertBefore(fsBtn, projBtn.nextSibling);
+    }
+
+    function getFsElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || null;
+    }
+
+    function syncFsButton() {
+      const isFs = !!getFsElement();
+      fsBtn.textContent = isFs ? '✕ 全画面解除' : '⛶ 全画面';
+      fsBtn.className = isFs
+        ? 'flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/35 hover:bg-emerald-600/55 border border-emerald-400/70 text-emerald-100 font-semibold text-xs shrink-0 transition'
+        : 'flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#35353d] border border-[#3f3f46] text-slate-200 font-semibold text-xs shrink-0 transition';
+
+      // 全画面切替直後にキャンバス表示領域を再計算
+      setTimeout(() => {
+        window.dispatchEvent(new Event('resize'));
+        if (api && typeof api.requestRender === 'function') api.requestRender();
+      }, 150);
+    }
+
+    async function toggleFullscreen() {
+      const docEl = document.documentElement;
+      try {
+        if (!getFsElement()) {
+          if (docEl.requestFullscreen) {
+            await docEl.requestFullscreen({ navigationUI: 'hide' });
+          } else if (docEl.webkitRequestFullscreen) {
+            docEl.webkitRequestFullscreen();
+          } else {
+            if (api) api.showToast('このブラウザは全画面表示に対応していません', 2200);
+            return;
+          }
+          if (api) api.showToast('全画面表示にしました（解除は左上の「✕ 全画面解除」か画面端スワイプ）', 2200);
+        } else {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (document.webkitExitFullscreen) {
+            document.webkitExitFullscreen();
+          }
+        }
+      } catch (err) {
+        if (api) api.showToast('全画面表示に切り替えられませんでした', 2000);
+      }
+    }
+
+    fsBtn.addEventListener('click', toggleFullscreen);
+    document.addEventListener('fullscreenchange', syncFsButton);
+    document.addEventListener('webkitfullscreenchange', syncFsButton);
+    syncFsButton();
+  })();
+  </script>
+
+
 </body>
 </html>
