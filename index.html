@@ -18818,6 +18818,77 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
   })();
   </script>
 
+<!-- ==================== PROJECT RENAME ADD-ON ==================== -->
+  <script id="mbns-project-rename-addon">
+  (() => {
+    'use strict';
+
+    const api = window.__MBNS_API__;
+    if (!api) return;
+
+    const projModal = document.getElementById('modal-projects');
+    const projBody = projModal ? projModal.querySelector('.overflow-y-auto') : null;
+    if (!projBody) return;
+
+    const renameBox = document.createElement('div');
+    renameBox.id = 'rn-proj-box';
+    renameBox.className = 'bg-[#292930] border border-emerald-500/40 rounded-xl p-3 space-y-2';
+    renameBox.innerHTML = `
+      <div class="font-bold text-emerald-300">現在のプロジェクト名を変更</div>
+      <div class="flex items-center gap-2">
+        <input id="rn-proj-input" type="text" placeholder="新しいプロジェクト名" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#151519] border border-[#3f3f46] text-white focus:outline-none focus:border-emerald-400" />
+        <button type="button" id="rn-proj-save" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shrink-0 transition">変更</button>
+      </div>
+    `;
+    projBody.insertBefore(renameBox, projBody.firstChild);
+
+    const inputEl = renameBox.querySelector('#rn-proj-input');
+    const saveBtn = renameBox.querySelector('#rn-proj-save');
+
+    function syncRenameInput() {
+      const st = api.getState();
+      if (st && st.project && inputEl) {
+        inputEl.value = st.project.title || '';
+      }
+    }
+
+    function applyProjectRename() {
+      const st = api.getState();
+      if (!st || !st.project || !inputEl) return;
+      const nextTitle = inputEl.value.trim();
+      if (!nextTitle) {
+        api.showToast('プロジェクト名を入力してください', 1800);
+        inputEl.focus();
+        return;
+      }
+      st.project.title = nextTitle;
+
+      const hdrTitle = document.getElementById('hdr-project-title');
+      if (hdrTitle) hdrTitle.textContent = nextTitle;
+
+      const activeTitleEl = document.querySelector('#saved-projects-list .border-sky-400 .font-bold');
+      if (activeTitleEl) activeTitleEl.textContent = nextTitle;
+
+      api.scheduleSaveAndThumbs([]);
+      api.showToast(`プロジェクト名を「${nextTitle}」に変更しました`, 2000);
+    }
+
+    const mgrBtn = document.getElementById('btn-project-mgr');
+    if (mgrBtn) {
+      mgrBtn.addEventListener('click', () => setTimeout(syncRenameInput, 0));
+    }
+
+    saveBtn.addEventListener('click', applyProjectRename);
+    inputEl.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyProjectRename();
+      }
+    });
+  })();
+  </script>
+
 
 </body>
 </html>
