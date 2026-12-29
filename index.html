@@ -18889,6 +18889,229 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
   })();
   </script>
 
+<!-- ==================== PROJECT DUPLICATE ADD-ON ==================== -->
+  <script id="mbns-project-duplicate-addon">
+  (() => {
+    'use strict';
+
+    const api = window.__MBNS_API__;
+    if (!api) return;
+
+    const DB_NAME = 'MediBangNameStudioDB';
+    const STORE_NAME = 'projects';
+
+    const projModal = document.getElementById('modal-projects');
+    const projBody = projModal ? projModal.querySelector('.overflow-y-auto') : null;
+    if (!projBody) return;
+
+    function isDrawableDef(def) {
+      return !!(def && def.type !== 'folder' && def.type !== 'panels' && def.id !== 'panels');
+    }
+
+    function openLocalDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains(STORE_NAME)) {
+            req.result.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function putProjectToDB(raw) {
+      const db = await openLocalDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(raw);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    function renderThumbDataURL(page, preset) {
+      if (!page) return '';
+      const maxW = 180;
+      const scale = maxW / Math.max(1, preset.canvasW);
+      const c = api.createLayerCanvas(
+        Math.max(1, Math.round(preset.canvasW * scale)),
+        Math.max(1, Math.round(preset.canvasH * scale))
+      );
+      const ctx = c.getContext('2d');
+      ctx.scale(scale, scale);
+      api.renderSinglePageToContext(ctx, page, preset, 0, false);
+      return c.toDataURL('image/jpeg', 0.75);
+    }
+
+    function buildDuplicatedProjectRecord(newTitle) {
+      const st = api.getState();
+      const proj = st && st.project;
+      if (!proj) return null;
+
+      const preset = api.getPreset(proj);
+      const defs = api.getLayerDefs(proj);
+      const drawables = defs.filter(isDrawableDef);
+
+      return {
+        id: api.uid('proj'),
+        title: newTitle,
+        series: proj.series || '',
+        episode: proj.episode || '',
+        preset: proj.preset || 'dojin_b5',
+        customSpec: proj.customSpec ? { ...proj.customSpec } : null,
+        startSide: proj.startSide || 'left',
+        // Googleドライブの紐づけは切り離し、元データへの誤上書きを防ぐ
+        driveFileId: null,
+        driveFileName: '',
+        driveSyncedModifiedTime: null,
+        driveSyncedAt: null,
+        localModifiedAfterSync: true,
+        script: proj.script || '',
+        placedScriptLines: Array.isArray(proj.placedScriptLines) ? [...proj.placedScriptLines] : [],
+        layerDefs: defs.map(l => ({ ...l })),
+        guideSettings: { ...(st.guides || {}) },
+        updatedAt: Date.now() + 500,
+        thumbnail: proj.pages[0] ? renderThumbDataURL(proj.pages[0], preset) : '',
+        pages: (proj.pages || []).map(pg => {
+          const layerData = {};
+          drawables.forEach(l => {
+            layerData[l.id] = api.ensurePageLayerCanvas(pg, l.id, preset).toDataURL('image/png');
+          });
+          return {
+            id: api.uid('pg'),
+            memo: pg.memo || '',
+            pen: layerData.pen || '',
+            draft: layerData.draft || '',
+            tone: layerData.tone || '',
+            layerData,
+            panelMask: pg.panelMask ? pg.panelMask.toDataURL('image/png') : '',
+            panels: JSON.parse(JSON.stringify(pg.panels || [])),
+            panelSplits: Array.isArray(pg.panelSplits) ? JSON.parse(JSON.stringify(pg.panelSplits)) : null,
+            bubbles: JSON.parse(JSON.stringify(pg.bubbles || []))
+          };
+        })
+      };
+    }
+
+    /* ----- UI 挿入 ----- */
+    const dupBox = document.createElement('div');
+    dupBox.id = 'dup-proj-box';
+    dupBox.className = 'bg-[#292930] border border-cyan-500/45 rounded-xl p-3 space-y-2';
+    dupBox.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-bold text-cyan-300">現在のプロジェクトを別名コピー（複製）</div>
+        <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+          <input id="dup-proj-open-after" type="checkbox" checked class="accent-cyan-400 w-3.5 h-3.5" />
+          <span>複製してすぐ開く</span>
+        </label>
+      </div>
+      <div class="flex items-center gap-2">
+        <input id="dup-proj-title" type="text" placeholder="コピー先のプロジェクト名" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#151519] border border-[#3f3f46] text-white focus:outline-none focus:border-cyan-400" />
+        <button type="button" id="dup-proj-run" class="px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 text-white font-bold shrink-0 transition">📋 複製する</button>
+      </div>
+      <div class="text-[10px] text-slate-400">
+        ※ 全ページ・全レイヤー・コマ枠・セリフをそのまま別プロジェクトとして保存します（Googleドライブ連携は新規扱いになります）
+      </div>
+    `;
+
+    const renameBox = document.getElementById('rn-proj-box');
+    if (renameBox && renameBox.parentElement === projBody) {
+      projBody.insertBefore(dupBox, renameBox.nextSibling);
+    } else {
+      projBody.insertBefore(dupBox, projBody.firstChild);
+    }
+
+    const titleInput = dupBox.querySelector('#dup-proj-title');
+    const openAfterChk = dupBox.querySelector('#dup-proj-open-after');
+    const runBtn = dupBox.querySelector('#dup-proj-run');
+
+    function syncDefaultCopyTitle() {
+      const st = api.getState();
+      if (!st || !st.project || !titleInput) return;
+      const base = (st.project.title || '無題のネーム').trim();
+      titleInput.value = `${base} (コピー)`;
+    }
+
+    function waitAndOpenDuplicatedRow(expectedTitle) {
+      const list = document.getElementById('saved-projects-list');
+      if (!list) return;
+      const start = Date.now();
+      const timer = setInterval(() => {
+        const firstRow = list.firstElementChild;
+        const rowTitle = firstRow?.querySelector('.font-bold')?.textContent?.trim();
+        const openBtn = firstRow?.querySelector('.p-open');
+        if (openBtn && rowTitle === expectedTitle) {
+          clearInterval(timer);
+          openBtn.click();
+          api.showToast(`「${expectedTitle}」を複製して開きました`, 2400);
+          return;
+        }
+        if (Date.now() - start > 3000) {
+          clearInterval(timer);
+        }
+      }, 60);
+    }
+
+    let isDuplicating = false;
+
+    async function duplicateCurrentProject() {
+      if (isDuplicating) return;
+      const st = api.getState();
+      if (!st || !st.project) return;
+
+      const copyTitle = (titleInput?.value || '').trim() || `${st.project.title || '無題のネーム'} (コピー)`;
+      const openAfter = !!openAfterChk?.checked;
+
+      isDuplicating = true;
+      runBtn.disabled = true;
+      runBtn.textContent = '複製中...';
+
+      try {
+        // 画面描画を1フレーム譲ってから変換開始（ページ数が多い場合のUI反応確保）
+        await new Promise(r => requestAnimationFrame(r));
+        const copyRaw = buildDuplicatedProjectRecord(copyTitle);
+        if (!copyRaw) throw new Error('複製データの作成に失敗しました');
+
+        await putProjectToDB(copyRaw);
+
+        // 本体のプロジェクト一覧を最新状態に再描画
+        const mgrBtn = document.getElementById('btn-project-mgr');
+        if (mgrBtn) mgrBtn.click();
+
+        if (openAfter) {
+          waitAndOpenDuplicatedRow(copyTitle);
+        } else {
+          api.showToast(`「${copyTitle}」を別プロジェクトとして複製しました`, 2400);
+        }
+      } catch (err) {
+        api.showToast(err.message || 'プロジェクトの複製に失敗しました', 2800);
+      } finally {
+        isDuplicating = false;
+        runBtn.disabled = false;
+        runBtn.textContent = '📋 複製する';
+      }
+    }
+
+    const mgrBtn = document.getElementById('btn-project-mgr');
+    if (mgrBtn) {
+      mgrBtn.addEventListener('click', () => {
+        if (!isDuplicating) setTimeout(syncDefaultCopyTitle, 0);
+      });
+    }
+
+    runBtn.addEventListener('click', duplicateCurrentProject);
+    titleInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        duplicateCurrentProject();
+      }
+    });
+  })();
+  </script>
+
 
 </body>
 </html>
