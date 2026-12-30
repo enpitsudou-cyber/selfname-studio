@@ -20536,7 +20536,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
   })();
   </script>
 
-<!-- ==================== PAGE-SCOPED LAYER FILTER & SAFE DELETE ADD-ON (v3) ==================== -->
+<!-- ==================== PAGE-SCOPED LAYER FILTER ADD-ON (v2: Spread-Aware) ==================== -->
   <script id="mbns-page-layer-filter-addon">
   (() => {
     'use strict';
@@ -20615,22 +20615,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       return canvasHasPixelsCached(page.canvases[layerId]);
     }
 
-    function layerHasPixelsInScope(pages, scopeIndices, layerId) {
-      for (const idx of scopeIndices) {
-        if (layerHasPixelsOnPage(pages[idx], layerId)) return true;
-      }
-      return false;
-    }
-
-    function layerHasPixelsOutsideScope(pages, scopeIndexSet, layerId) {
-      for (let i = 0; i < pages.length; i++) {
-        if (scopeIndexSet.has(i)) continue;
-        if (layerHasPixelsOnPage(pages[i], layerId)) return true;
-      }
-      return false;
-    }
-
-    /* ----- 3. ACTIVE PAGE SCOPE & HIDDEN-PAGE TAG HELPERS ----- */
+    /* ----- 3. ACTIVE PAGE SCOPE (SINGLE OR SPREAD 2P) ----- */
     function getActivePageScope(st) {
       const proj = st.project;
       const layout = api.getActiveLayout ? api.getActiveLayout() : null;
@@ -20647,27 +20632,6 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         : `P${(sortedIndices[0] ?? st.currentPageIdx) + 1}`;
 
       return { sortedIndices, indexSet, pageIds, scopeKey, label, isSpread: sortedIndices.length === 2 };
-    }
-
-    function isHiddenOnAllScopePages(def, scope) {
-      if (!def || !Array.isArray(def._hiddenPageIds) || !def._hiddenPageIds.length) return false;
-      const hiddenSet = new Set(def._hiddenPageIds);
-      for (const pid of scope.pageIds) {
-        if (!hiddenSet.has(pid)) return false;
-      }
-      return true;
-    }
-
-    function markHiddenOnScopePages(def, scope) {
-      if (!def) return;
-      const set = new Set(Array.isArray(def._hiddenPageIds) ? def._hiddenPageIds : []);
-      for (const pid of scope.pageIds) set.add(pid);
-      def._hiddenPageIds = Array.from(set);
-    }
-
-    function unmarkHiddenOnScopePages(def, scope) {
-      if (!def || !Array.isArray(def._hiddenPageIds) || !def._hiddenPageIds.length) return;
-      def._hiddenPageIds = def._hiddenPageIds.filter(pid => !scope.pageIds.has(pid));
     }
 
     function syncKnownLayers(proj, curPage) {
@@ -20695,17 +20659,16 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (def.builtin || isPanelsDef(def)) return true;
 
       if (isDrawableDef(def)) {
-        // 現在ページ（見開きなら左右どちらか）に描画があれば必ず表示し、非表示マークも解除
-        if (layerHasPixelsInScope(proj.pages, scope.sortedIndices, def.id)) {
-          unmarkHiddenOnScopePages(def, scope);
-          return true;
+        // 表示中のページ（見開きなら左右どちらか）に描画があれば表示
+        for (const idx of scope.sortedIndices) {
+          if (layerHasPixelsOnPage(proj.pages[idx], def.id)) return true;
         }
 
-        // このページで明示的に削除（除外）済みのレイヤーは隠す
-        if (isHiddenOnAllScopePages(def, scope)) return false;
-
         // 表示外の他ページに描画があるなら隠す
-        if (layerHasPixelsOutsideScope(proj.pages, scope.indexSet, def.id)) return false;
+        for (let i = 0; i < proj.pages.length; i++) {
+          if (scope.indexSet.has(i)) continue;
+          if (layerHasPixelsOnPage(proj.pages[i], def.id)) return false;
+        }
 
         // 全ページ空の新規レイヤー：作成したページが表示範囲内にあるときだけ表示
         if (def._ownerPageId && !scope.pageIds.has(def._ownerPageId)) {
@@ -20717,34 +20680,12 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (isFolderDef(def)) {
         const defs = api.getLayerDefs(proj);
         const kids = defs.filter(d => isDrawableDef(d) && d.parentId === def.id);
-        const customKids = kids.filter(k => !k.builtin);
-        const builtinKids = kids.filter(k => k.builtin);
-
-        // フォルダ内のカスタムレイヤーに現在ページの描画があれば必ず表示
-        const hasCustomInScope = customKids.some(k => layerHasPixelsInScope(proj.pages, scope.sortedIndices, k.id));
-        if (hasCustomInScope) {
-          unmarkHiddenOnScopePages(def, scope);
-          return true;
+        if (kids.length > 0) {
+          return kids.some(k => shouldShowLayerInScope(k, proj, scope));
         }
-
-        // 基本レイヤー入りで折りたたまれていた場合のみ、基本レイヤーを見失わないよう表示維持
-        if (builtinKids.length > 0 && def.collapsed) return true;
-
-        // このページで明示的に削除（除外）済みのフォルダは隠す
-        if (isHiddenOnAllScopePages(def, scope)) return false;
-
-        // 作成したページが他ページなら隠す（基本レイヤーだけのフォルダでも1P専用なら2Pでは隠す）
         if (def._ownerPageId && !scope.pageIds.has(def._ownerPageId)) {
           return false;
         }
-
-        // カスタム子レイヤーが他ページに描画を持つなら隠す
-        if (customKids.length > 0) {
-          const hasCustomOutside = customKids.some(k => layerHasPixelsOutsideScope(proj.pages, scope.indexSet, k.id));
-          if (hasCustomOutside) return false;
-          return customKids.some(k => shouldShowLayerInScope(k, proj, scope));
-        }
-
         return true;
       }
 
@@ -20756,129 +20697,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (badge && def) badge.textContent = `レイヤー: ${def.label}`;
     }
 
-    function selectSafeFallbackLayer(st, defs, visibleMap = null) {
-      const isOk = (d) => isDrawableDef(d) && (!visibleMap || visibleMap.get(d.id));
-      const fallback = defs.find(d => d.id === 'pen' && isOk(d)) || defs.find(isOk);
-      if (fallback) {
-        st.activeLayer = fallback.id;
-        updateHudBadge(fallback);
-      }
-    }
-
-    /* ----- 5. SAFE PAGE-SCOPED DELETE INTERCEPTOR (PROTECTS OTHER PAGES) ----- */
-    layerList.addEventListener('click', (e) => {
-      const targetBtn = e.target && e.target.closest('.fld-del, .lyr-del');
-      if (!targetBtn) return;
-
-      // Shift+クリック時は全ページ完全削除（本体処理）をそのまま許可
-      if (e.shiftKey) return;
-
-      const st = api.getState();
-      if (!st || !st.project) return;
-      const proj = st.project;
-      if (proj.pages.length <= 1) return;
-
-      const card = targetBtn.closest('[data-layer-id]');
-      const targetId = card && card.dataset ? card.dataset.layerId : null;
-      if (!targetId) return;
-
-      const defs = api.getLayerDefs(proj);
-      const def = defs.find(d => d.id === targetId);
-      if (!def) return;
-
-      const scope = getActivePageScope(st);
-      const preset = api.getPreset(proj);
-      invalidatePixelCache();
-
-      /* --- A) フォルダ削除の保護 --- */
-      if (targetBtn.classList.contains('fld-del') && isFolderDef(def)) {
-        const kids = defs.filter(d => isDrawableDef(d) && d.parentId === def.id);
-        const customKids = kids.filter(k => !k.builtin);
-        const hasBuiltinKid = kids.some(k => k.builtin);
-
-        const otherHasPixels = customKids.some(k => layerHasPixelsOutsideScope(proj.pages, scope.indexSet, k.id));
-        const ownedByOther = !!(def._ownerPageId && !scope.pageIds.has(def._ownerPageId));
-        const unknownOwnerOnSubPage = !def._ownerPageId && !otherHasPixels && !scope.indexSet.has(0);
-
-        const shouldProtect = otherHasPixels || ownedByOther || hasBuiltinKid || unknownOwnerOnSubPage;
-        if (!shouldProtect) return; // 他ページ未使用なら通常どおり全削除
-
-        e.preventDefault();
-        e.stopImmediatePropagation();
-
-        api.pushUndo(`${scope.label}のフォルダ除外 (${def.label})`);
-
-        // 現在ページ（または見開き）のカスタム子レイヤーのみ描画クリア
-        for (const idx of scope.sortedIndices) {
-          const pg = proj.pages[idx];
-          for (const k of customKids) {
-            const c = api.ensurePageLayerCanvas(pg, k.id, preset);
-            c.getContext('2d').clearRect(0, 0, c.width, c.height);
-          }
-        }
-
-        // 現在ページから非表示マークを付与（1Pなど他ページはそのまま保持）
-        markHiddenOnScopePages(def, scope);
-        customKids.forEach(k => markHiddenOnScopePages(k, scope));
-
-        // 基本レイヤーが入って折りたたまれていた場合は展開し、このページでも基本レイヤーを使えるようにする
-        if (hasBuiltinKid && def.collapsed) {
-          def.collapsed = false;
-        }
-
-        if (st.activeLayer === def.id || customKids.some(k => k.id === st.activeLayer)) {
-          selectSafeFallbackLayer(st, defs);
-        }
-
-        invalidatePixelCache();
-        api.renderLayersPanel();
-        api.scheduleSaveAndThumbs(scope.sortedIndices);
-        api.requestRender();
-        api.showToast(
-          `${scope.label} からフォルダ「${def.label}」のみ除外しました（他ページのフォルダと絵は保護済／全P削除は Shift+削除）`,
-          3000
-        );
-        return;
-      }
-
-      /* --- B) カスタムレイヤー削除の保護 --- */
-      if (targetBtn.classList.contains('lyr-del') && isDrawableDef(def) && !def.builtin) {
-        const otherHasPixels = layerHasPixelsOutsideScope(proj.pages, scope.indexSet, def.id);
-        const ownedByOther = !!(def._ownerPageId && !scope.pageIds.has(def._ownerPageId));
-        const unknownOwnerOnSubPage = !def._ownerPageId && !otherHasPixels && !scope.indexSet.has(0);
-
-        const shouldProtect = otherHasPixels || ownedByOther || unknownOwnerOnSubPage;
-        if (!shouldProtect) return;
-
-        e.preventDefault();
-        e.stopImmediatePropagation();
-
-        api.pushUndo(`${scope.label}のレイヤー除外 (${def.label})`);
-
-        for (const idx of scope.sortedIndices) {
-          const pg = proj.pages[idx];
-          const c = api.ensurePageLayerCanvas(pg, def.id, preset);
-          c.getContext('2d').clearRect(0, 0, c.width, c.height);
-        }
-
-        markHiddenOnScopePages(def, scope);
-
-        if (st.activeLayer === def.id) {
-          selectSafeFallbackLayer(st, defs);
-        }
-
-        invalidatePixelCache();
-        api.renderLayersPanel();
-        api.scheduleSaveAndThumbs(scope.sortedIndices);
-        api.requestRender();
-        api.showToast(
-          `${scope.label} から「${def.label}」のみ除外しました（他ページの絵は保護済／全P削除は Shift+削除）`,
-          2800
-        );
-      }
-    }, true);
-
-    /* ----- 6. APPLY FILTER ----- */
+    /* ----- 5. APPLY FILTER ----- */
     function applyPageLayerFilter({ allowActiveFallback = false } = {}) {
       if (isApplying) return;
       const st = api.getState();
@@ -20905,9 +20724,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         for (const d of defs) {
           const show = !filterEnabled || shouldShowLayerInScope(d, proj, scope);
           visibleMap.set(d.id, show);
-          if (!show && (isDrawableDef(d) || isFolderDef(d))) hiddenCount++;
+          if (!show && isDrawableDef(d)) hiddenCount++;
         }
 
+        // 別ページ・別見開きへ移り、選択中レイヤーが隠れた場合は安全なレイヤーへ自動切替
         if (filterEnabled && (scopeChanged || allowActiveFallback) && !visibleMap.get(st.activeLayer)) {
           const fallback =
             defs.find(d => d.id === 'pen' && visibleMap.get(d.id)) ||
@@ -20930,7 +20750,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
         if (filterEnabled) {
           statusEl.textContent = hiddenCount > 0
-            ? `📄 ${scope.label}のレイヤー表示（他P ${hiddenCount}件を非表示）`
+            ? `📄 ${scope.label}のレイヤー表示（他P ${hiddenCount}枚を非表示）`
             : `📄 ${scope.label}のレイヤー表示中`;
           statusEl.className = 'text-sky-200 font-semibold truncate';
           toggleBtn.textContent = '全P表示にする';
@@ -20956,7 +20776,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       });
     }
 
-    /* ----- 7. EVENT WIRING ----- */
+    /* ----- 6. EVENT WIRING ----- */
     toggleBtn.addEventListener('click', () => {
       filterEnabled = !filterEnabled;
       try { localStorage.setItem(PREF_FILTER_KEY, filterEnabled ? '1' : '0'); } catch (_) {}
@@ -20964,15 +20784,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       applyPageLayerFilter({ allowActiveFallback: filterEnabled });
     });
 
-    // 新規レイヤー・フォルダ追加直後に作成ページを即時記録してからフィルタ適用
-    const listObs = new MutationObserver(() => {
-      const st = api.getState();
-      if (st && st.project) {
-        const curPage = st.project.pages[st.currentPageIdx];
-        if (curPage) syncKnownLayers(st.project, curPage);
-      }
-      scheduleApply();
-    });
+    const listObs = new MutationObserver(() => scheduleApply());
     listObs.observe(layerList, { childList: true });
 
     const pageBadge = document.getElementById('hud-page-badge');
