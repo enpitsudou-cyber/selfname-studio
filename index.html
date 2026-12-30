@@ -18964,300 +18964,433 @@ _thumbPageId: pages[0] ? pages[0].id : '',
   })();
   </script>
 
-<!-- ==================== PROJECT RENAME ADD-ON ==================== -->
-  <script id="mbns-project-rename-addon">
+<!-- ==================== HEADER COMPACT / COLLAPSIBLE MENU ADD-ON ==================== -->
+  <script id="mbns-header-compact-addon">
   (() => {
     'use strict';
 
     const api = window.__MBNS_API__;
-    if (!api) return;
+    const header = document.querySelector('header');
+    if (!header) return;
 
-    const projModal = document.getElementById('modal-projects');
-    const projBody = projModal ? projModal.querySelector('.overflow-y-auto') : null;
-    if (!projBody) return;
+    const PREF_EXPANDED_KEY = 'mbns_header_always_expanded_v1';
 
-    const renameBox = document.createElement('div');
-    renameBox.id = 'rn-proj-box';
-    renameBox.className = 'bg-[#292930] border border-emerald-500/40 rounded-xl p-3 space-y-2';
-    renameBox.innerHTML = `
-      <div class="font-bold text-emerald-300">現在のプロジェクト名を変更</div>
-      <div class="flex items-center gap-2">
-        <input id="rn-proj-input" type="text" placeholder="新しいプロジェクト名" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#151519] border border-[#3f3f46] text-white focus:outline-none focus:border-emerald-400" />
-        <button type="button" id="rn-proj-save" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shrink-0 transition">変更</button>
-      </div>
+    // 重複防止クリーンアップ
+    ['hcp-style', 'hcp-popover', 'hcp-btn-snap', 'hcp-btn-view', 'hcp-btn-more', 'hcp-btn-collapse'].forEach(id => {
+      document.getElementById(id)?.remove();
+    });
+
+    /* ----- 1. STYLES ----- */
+    const styleEl = document.createElement('style');
+    styleEl.id = 'hcp-style';
+    styleEl.textContent = `
+      #hcp-popover .hcp-snap-in-pop {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 4px !important;
+        background: transparent !important;
+        border: none !important;
+        padding: 0 !important;
+      }
+      #hcp-popover .hcp-snap-in-pop .snap-btn {
+        padding: 6px 10px !important;
+        font-size: 11px !important;
+        background: #222227;
+        border-color: #3f3f46;
+      }
+      #hcp-popover .hcp-view-in-pop {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        gap: 6px !important;
+        background: transparent !important;
+        border: none !important;
+        padding: 0 !important;
+      }
+      #hcp-popover .hcp-rot-in-pop {
+        border-left: none !important;
+        padding-left: 0 !important;
+        margin-left: 0 !important;
+        width: 100%;
+        padding-top: 6px;
+        margin-top: 2px;
+        border-top: 1px solid #34343c;
+        flex-wrap: wrap;
+        gap: 4px !important;
+      }
+      #hcp-popover .hcp-actions-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 185px;
+      }
+      #hcp-popover .hcp-actions-grid > button {
+        width: 100% !important;
+        justify-content: flex-start !important;
+        padding: 7px 10px !important;
+        font-size: 12px !important;
+      }
     `;
-    projBody.insertBefore(renameBox, projBody.firstChild);
+    document.head.appendChild(styleEl);
 
-    const inputEl = renameBox.querySelector('#rn-proj-input');
-    const saveBtn = renameBox.querySelector('#rn-proj-save');
+    /* ----- 2. LOCATE TARGET HEADER CONTROLS & RECORD ORIGINAL ANCHORS ----- */
+    const snapGroup = header.querySelector('div[title="スナップ定規"]');
+    const zoomOutBtn = document.getElementById('btn-zoom-out');
+    const viewGroup = zoomOutBtn ? zoomOutBtn.closest('div.flex.items-center') : null;
+    const rotSubGroup = document.getElementById('btn-rot-left')?.parentElement || null;
 
-    function syncRenameInput() {
-      const st = api.getState();
-      if (st && st.project && inputEl) {
-        inputEl.value = st.project.title || '';
+    const actionIds = ['btn-ai-panel-top', 'btn-gdrive-top', 'btn-pdf-export-top', 'btn-export-modal', 'btn-fs-toggle'];
+    const actionBtns = actionIds.map(id => document.getElementById(id)).filter(Boolean);
+
+    const sidebarToggleBtn = document.getElementById('btn-toggle-sidebar');
+    const rightGroup = sidebarToggleBtn?.parentElement || header.lastElementChild;
+
+    function createAnchor(el, label) {
+      if (!el || !el.parentElement) return null;
+      const marker = document.createComment(`hcp-anchor-${label}`);
+      el.parentElement.insertBefore(marker, el);
+      return { el, marker };
+    }
+
+    const snapAnchor = createAnchor(snapGroup, 'snap');
+    const viewAnchor = createAnchor(viewGroup, 'view');
+    const actionAnchors = actionBtns.map((btn, i) => createAnchor(btn, `act-${i}`)).filter(Boolean);
+
+    /* ----- 3. CREATE HEADER TRIGGER BUTTONS ----- */
+    const btnSnap = document.createElement('button');
+    btnSnap.type = 'button';
+    btnSnap.id = 'hcp-btn-snap';
+    btnSnap.title = 'スナップ定規メニューを開閉';
+
+    const btnView = document.createElement('button');
+    btnView.type = 'button';
+    btnView.id = 'hcp-btn-view';
+    btnView.title = 'ズーム・反転・キャンバス回転・ペン専用モードを開閉';
+
+    const btnMore = document.createElement('button');
+    btnMore.type = 'button';
+    btnMore.id = 'hcp-btn-more';
+    btnMore.title = 'AIコマ連携・Googleドライブ・書き出し・全画面メニューを開閉';
+
+    const btnCollapse = document.createElement('button');
+    btnCollapse.type = 'button';
+    btnCollapse.id = 'hcp-btn-collapse';
+    btnCollapse.className = 'hidden px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-[10px] text-slate-300 font-semibold shrink-0 transition';
+    btnCollapse.title = 'ヘッダーのボタンを折りたたみ式に戻す';
+    btnCollapse.textContent = '▴ 折畳む';
+
+    if (snapAnchor) {
+      snapAnchor.marker.parentElement.insertBefore(btnSnap, snapAnchor.marker);
+    }
+    if (viewAnchor) {
+      viewAnchor.marker.parentElement.insertBefore(btnView, viewAnchor.marker);
+    }
+    if (rightGroup) {
+      if (sidebarToggleBtn && sidebarToggleBtn.parentElement === rightGroup) {
+        rightGroup.insertBefore(btnMore, sidebarToggleBtn);
+        rightGroup.insertBefore(btnCollapse, sidebarToggleBtn);
+      } else {
+        rightGroup.appendChild(btnMore);
+        rightGroup.appendChild(btnCollapse);
       }
     }
 
-    function applyProjectRename() {
-      const st = api.getState();
-      if (!st || !st.project || !inputEl) return;
-      const nextTitle = inputEl.value.trim();
-      if (!nextTitle) {
-        api.showToast('プロジェクト名を入力してください', 1800);
-        inputEl.focus();
+    /* ----- 4. CREATE FLOATING POPOVER (ATTACHED TO BODY TO AVOID HEADER CLIPPING) ----- */
+    const popover = document.createElement('div');
+    popover.id = 'hcp-popover';
+    popover.className = 'hidden fixed z-[95] bg-[#1c1c21]/95 border border-[#4b4b56] rounded-2xl p-2.5 shadow-2xl backdrop-blur-md text-xs';
+    popover.innerHTML = `
+      <div id="hcp-sec-snap" class="hidden space-y-1.5">
+        <div class="text-[10px] font-bold text-emerald-300 px-0.5">スナップ定規</div>
+        <div id="hcp-slot-snap"></div>
+      </div>
+      <div id="hcp-sec-view" class="hidden space-y-1.5 max-w-[340px]">
+        <div class="text-[10px] font-bold text-sky-300 px-0.5">表示・ズーム・キャンバス回転</div>
+        <div id="hcp-slot-view"></div>
+      </div>
+      <div id="hcp-sec-more" class="hidden space-y-2">
+        <div class="text-[10px] font-bold text-slate-300 px-0.5">連携・書き出し・画面</div>
+        <div id="hcp-slot-more" class="hcp-actions-grid"></div>
+        <div class="pt-1.5 border-t border-[#34343c]">
+          <button type="button" id="hcp-btn-expand-all" class="w-full py-1 px-2 rounded-lg bg-[#26262e] hover:bg-[#343440] border border-[#3f3f46] text-[10px] text-slate-300 transition">
+            ↔ ヘッダーを常に全展開表示にする
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(popover);
+
+    const slotSnap = popover.querySelector('#hcp-slot-snap');
+    const slotView = popover.querySelector('#hcp-slot-view');
+    const slotMore = popover.querySelector('#hcp-slot-more');
+    const secSnap = popover.querySelector('#hcp-sec-snap');
+    const secView = popover.querySelector('#hcp-sec-view');
+    const secMore = popover.querySelector('#hcp-sec-more');
+
+    /* ----- 5. STATE & LAYOUT MODE SWITCH ----- */
+    let activeMenu = null; // null | 'snap' | 'view' | 'more'
+    let alwaysExpanded = false;
+    try {
+      alwaysExpanded = localStorage.getItem(PREF_EXPANDED_KEY) === '1';
+    } catch (_) {}
+
+    function closeMenu() {
+      activeMenu = null;
+      popover.classList.add('hidden');
+      secSnap.classList.add('hidden');
+      secView.classList.add('hidden');
+      secMore.classList.add('hidden');
+      syncTriggerLabels();
+    }
+
+    function openMenu(name, triggerEl) {
+      if (alwaysExpanded) return;
+      if (activeMenu === name) {
+        closeMenu();
         return;
       }
-      st.project.title = nextTitle;
+      activeMenu = name;
+      secSnap.classList.toggle('hidden', name !== 'snap');
+      secView.classList.toggle('hidden', name !== 'view');
+      secMore.classList.toggle('hidden', name !== 'more');
 
-      const hdrTitle = document.getElementById('hdr-project-title');
-      if (hdrTitle) hdrTitle.textContent = nextTitle;
+      popover.classList.remove('hidden');
+      popover.style.visibility = 'hidden';
+      popover.style.top = '0px';
+      popover.style.left = '0px';
 
-      const activeTitleEl = document.querySelector('#saved-projects-list .border-sky-400 .font-bold');
-      if (activeTitleEl) activeTitleEl.textContent = nextTitle;
-
-      api.scheduleSaveAndThumbs([]);
-      api.showToast(`プロジェクト名を「${nextTitle}」に変更しました`, 2000);
-    }
-
-    const mgrBtn = document.getElementById('btn-project-mgr');
-    if (mgrBtn) {
-      mgrBtn.addEventListener('click', () => setTimeout(syncRenameInput, 0));
-    }
-
-    saveBtn.addEventListener('click', applyProjectRename);
-    inputEl.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        applyProjectRename();
+      const rect = triggerEl.getBoundingClientRect();
+      const popW = popover.offsetWidth;
+      const popH = popover.offsetHeight;
+      const margin = 8;
+      let left = rect.left;
+      if (left + popW > window.innerWidth - margin) {
+        left = window.innerWidth - popW - margin;
       }
-    });
-  })();
-  </script>
+      left = Math.max(margin, left);
 
-<!-- ==================== PROJECT DUPLICATE ADD-ON ==================== -->
-  <script id="mbns-project-duplicate-addon">
-  (() => {
-    'use strict';
+      let top = rect.bottom + 6;
+      if (top + popH > window.innerHeight - margin) {
+        top = Math.max(margin, window.innerHeight - popH - margin);
+      }
 
-    const api = window.__MBNS_API__;
-    if (!api) return;
-
-    const DB_NAME = 'MediBangNameStudioDB';
-    const STORE_NAME = 'projects';
-
-    const projModal = document.getElementById('modal-projects');
-    const projBody = projModal ? projModal.querySelector('.overflow-y-auto') : null;
-    if (!projBody) return;
-
-    function isDrawableDef(def) {
-      return !!(def && def.type !== 'folder' && def.type !== 'panels' && def.id !== 'panels');
+      popover.style.left = `${Math.round(left)}px`;
+      popover.style.top = `${Math.round(top)}px`;
+      popover.style.visibility = 'visible';
+      syncTriggerLabels();
     }
 
-    function openLocalDB() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, 1);
-        req.onupgradeneeded = () => {
-          if (!req.result.objectStoreNames.contains(STORE_NAME)) {
-            req.result.createObjectStore(STORE_NAME, { keyPath: 'id' });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    }
+    function applyCompactMode(expanded) {
+      alwaysExpanded = !!expanded;
+      try { localStorage.setItem(PREF_EXPANDED_KEY, alwaysExpanded ? '1' : '0'); } catch (_) {}
+      closeMenu();
 
-    async function putProjectToDB(raw) {
-      const db = await openLocalDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(raw);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    }
-
-    function renderThumbDataURL(page, preset) {
-      if (!page) return '';
-      const maxW = 180;
-      const scale = maxW / Math.max(1, preset.canvasW);
-      const c = api.createLayerCanvas(
-        Math.max(1, Math.round(preset.canvasW * scale)),
-        Math.max(1, Math.round(preset.canvasH * scale))
-      );
-      const ctx = c.getContext('2d');
-      ctx.scale(scale, scale);
-      api.renderSinglePageToContext(ctx, page, preset, 0, false);
-      return c.toDataURL('image/jpeg', 0.75);
-    }
-
-    function buildDuplicatedProjectRecord(newTitle) {
-      const st = api.getState();
-      const proj = st && st.project;
-      if (!proj) return null;
-
-      const preset = api.getPreset(proj);
-      const defs = api.getLayerDefs(proj);
-      const drawables = defs.filter(isDrawableDef);
-
-      return {
-        id: api.uid('proj'),
-        title: newTitle,
-        series: proj.series || '',
-        episode: proj.episode || '',
-        preset: proj.preset || 'dojin_b5',
-        customSpec: proj.customSpec ? { ...proj.customSpec } : null,
-        startSide: proj.startSide || 'left',
-        // Googleドライブの紐づけは切り離し、元データへの誤上書きを防ぐ
-        driveFileId: null,
-        driveFileName: '',
-        driveSyncedModifiedTime: null,
-        driveSyncedAt: null,
-        localModifiedAfterSync: true,
-        script: proj.script || '',
-        placedScriptLines: Array.isArray(proj.placedScriptLines) ? [...proj.placedScriptLines] : [],
-        layerDefs: defs.map(l => ({ ...l })),
-        guideSettings: { ...(st.guides || {}) },
-        updatedAt: Date.now() + 500,
-        thumbnail: proj.pages[0] ? renderThumbDataURL(proj.pages[0], preset) : '',
-        pages: (proj.pages || []).map(pg => {
-          const layerData = {};
-          drawables.forEach(l => {
-            layerData[l.id] = api.ensurePageLayerCanvas(pg, l.id, preset).toDataURL('image/png');
-          });
-          return {
-            id: api.uid('pg'),
-            memo: pg.memo || '',
-            pen: layerData.pen || '',
-            draft: layerData.draft || '',
-            tone: layerData.tone || '',
-            layerData,
-            panelMask: pg.panelMask ? pg.panelMask.toDataURL('image/png') : '',
-            panels: JSON.parse(JSON.stringify(pg.panels || [])),
-            panelSplits: Array.isArray(pg.panelSplits) ? JSON.parse(JSON.stringify(pg.panelSplits)) : null,
-            bubbles: JSON.parse(JSON.stringify(pg.bubbles || []))
-          };
-        })
-      };
-    }
-
-    /* ----- UI 挿入 ----- */
-    const dupBox = document.createElement('div');
-    dupBox.id = 'dup-proj-box';
-    dupBox.className = 'bg-[#292930] border border-cyan-500/45 rounded-xl p-3 space-y-2';
-    dupBox.innerHTML = `
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="font-bold text-cyan-300">現在のプロジェクトを別名コピー（複製）</div>
-        <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
-          <input id="dup-proj-open-after" type="checkbox" checked class="accent-cyan-400 w-3.5 h-3.5" />
-          <span>複製してすぐ開く</span>
-        </label>
-      </div>
-      <div class="flex items-center gap-2">
-        <input id="dup-proj-title" type="text" placeholder="コピー先のプロジェクト名" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#151519] border border-[#3f3f46] text-white focus:outline-none focus:border-cyan-400" />
-        <button type="button" id="dup-proj-run" class="px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 text-white font-bold shrink-0 transition">📋 複製する</button>
-      </div>
-      <div class="text-[10px] text-slate-400">
-        ※ 全ページ・全レイヤー・コマ枠・セリフをそのまま別プロジェクトとして保存します（Googleドライブ連携は新規扱いになります）
-      </div>
-    `;
-
-    const renameBox = document.getElementById('rn-proj-box');
-    if (renameBox && renameBox.parentElement === projBody) {
-      projBody.insertBefore(dupBox, renameBox.nextSibling);
-    } else {
-      projBody.insertBefore(dupBox, projBody.firstChild);
-    }
-
-    const titleInput = dupBox.querySelector('#dup-proj-title');
-    const openAfterChk = dupBox.querySelector('#dup-proj-open-after');
-    const runBtn = dupBox.querySelector('#dup-proj-run');
-
-    function syncDefaultCopyTitle() {
-      const st = api.getState();
-      if (!st || !st.project || !titleInput) return;
-      const base = (st.project.title || '無題のネーム').trim();
-      titleInput.value = `${base} (コピー)`;
-    }
-
-    function waitAndOpenDuplicatedRow(expectedTitle) {
-      const list = document.getElementById('saved-projects-list');
-      if (!list) return;
-      const start = Date.now();
-      const timer = setInterval(() => {
-        const firstRow = list.firstElementChild;
-        const rowTitle = firstRow?.querySelector('.font-bold')?.textContent?.trim();
-        const openBtn = firstRow?.querySelector('.p-open');
-        if (openBtn && rowTitle === expectedTitle) {
-          clearInterval(timer);
-          openBtn.click();
-          api.showToast(`「${expectedTitle}」を複製して開きました`, 2400);
-          return;
+      if (alwaysExpanded) {
+        // 元の位置へすべて戻す
+        if (snapAnchor) {
+          snapGroup.classList.remove('hcp-snap-in-pop');
+          snapAnchor.marker.parentElement.insertBefore(snapGroup, snapAnchor.marker.nextSibling);
         }
-        if (Date.now() - start > 3000) {
-          clearInterval(timer);
+        if (viewAnchor) {
+          viewGroup.classList.remove('hcp-view-in-pop');
+          if (rotSubGroup) rotSubGroup.classList.remove('hcp-rot-in-pop');
+          viewAnchor.marker.parentElement.insertBefore(viewGroup, viewAnchor.marker.nextSibling);
         }
-      }, 60);
-    }
+        actionAnchors.forEach(a => {
+          a.marker.parentElement.insertBefore(a.el, a.marker.nextSibling);
+        });
 
-    let isDuplicating = false;
-
-    async function duplicateCurrentProject() {
-      if (isDuplicating) return;
-      const st = api.getState();
-      if (!st || !st.project) return;
-
-      const copyTitle = (titleInput?.value || '').trim() || `${st.project.title || '無題のネーム'} (コピー)`;
-      const openAfter = !!openAfterChk?.checked;
-
-      isDuplicating = true;
-      runBtn.disabled = true;
-      runBtn.textContent = '複製中...';
-
-      try {
-        // 画面描画を1フレーム譲ってから変換開始（ページ数が多い場合のUI反応確保）
-        await new Promise(r => requestAnimationFrame(r));
-        const copyRaw = buildDuplicatedProjectRecord(copyTitle);
-        if (!copyRaw) throw new Error('複製データの作成に失敗しました');
-
-        await putProjectToDB(copyRaw);
-
-        // 本体のプロジェクト一覧を最新状態に再描画
-        const mgrBtn = document.getElementById('btn-project-mgr');
-        if (mgrBtn) mgrBtn.click();
-
-        if (openAfter) {
-          waitAndOpenDuplicatedRow(copyTitle);
+        btnSnap.classList.add('hidden');
+        btnView.classList.add('hidden');
+        btnMore.classList.add('hidden');
+        btnCollapse.classList.remove('hidden');
+      } else {
+        // ポップオーバー内へ移動してヘッダーをスリム化
+        if (snapGroup) {
+          snapGroup.classList.add('hcp-snap-in-pop');
+          slotSnap.appendChild(snapGroup);
+          btnSnap.classList.remove('hidden');
         } else {
-          api.showToast(`「${copyTitle}」を別プロジェクトとして複製しました`, 2400);
+          btnSnap.classList.add('hidden');
         }
-      } catch (err) {
-        api.showToast(err.message || 'プロジェクトの複製に失敗しました', 2800);
-      } finally {
-        isDuplicating = false;
-        runBtn.disabled = false;
-        runBtn.textContent = '📋 複製する';
+
+        if (viewGroup) {
+          viewGroup.classList.add('hcp-view-in-pop');
+          if (rotSubGroup) rotSubGroup.classList.add('hcp-rot-in-pop');
+          slotView.appendChild(viewGroup);
+          btnView.classList.remove('hidden');
+        } else {
+          btnView.classList.add('hidden');
+        }
+
+        if (actionBtns.length) {
+          actionBtns.forEach(btn => slotMore.appendChild(btn));
+          btnMore.classList.remove('hidden');
+        } else {
+          btnMore.classList.add('hidden');
+        }
+
+        btnCollapse.classList.add('hidden');
+        syncTriggerLabels();
       }
     }
 
-    const mgrBtn = document.getElementById('btn-project-mgr');
-    if (mgrBtn) {
-      mgrBtn.addEventListener('click', () => {
-        if (!isDuplicating) setTimeout(syncDefaultCopyTitle, 0);
+    /* ----- 6. LIVE STATUS BADGES ON COLLAPSED HEADER BUTTONS ----- */
+    function syncTriggerLabels() {
+      if (alwaysExpanded) return;
+
+      // A) 定規ボタンの状態同期
+      if (snapGroup) {
+        const activeSnap = snapGroup.querySelector('.snap-btn.active');
+        const snapKey = activeSnap?.dataset?.snap || 'off';
+        const snapText = (activeSnap?.textContent || '定規なし').trim();
+        const isOn = snapKey !== 'off';
+        const isOpen = activeMenu === 'snap';
+        btnSnap.className = isOpen
+          ? 'px-2 py-1 rounded-lg bg-emerald-600 text-white border border-emerald-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
+          : isOn
+            ? 'px-2 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/70 text-emerald-200 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
+            : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-300 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
+        btnSnap.innerHTML = `<span>📐</span><span>${isOn ? snapText : '定規'}</span><span class="text-[9px] opacity-75">▾</span>`;
+      }
+
+      // B) 表示・回転ボタンの状態同期
+      if (viewGroup) {
+        const st = api ? api.getState() : null;
+        const zoomPct = st ? Math.round((st.view.scale || 1) * 100) : (document.getElementById('hud-zoom')?.value || '100');
+        const rotDeg = st
+          ? (() => {
+              const d = Math.round(((st.view.rotation || 0) * 180) / Math.PI);
+              return d === -180 ? 180 : (Object.is(d, -0) ? 0 : d);
+            })()
+          : (parseInt(document.getElementById('hud-rot')?.value, 10) || 0);
+        const flipX = !!(st && st.view.flipX);
+        const rotLock = !!(st && st.prefs.rotLock);
+        const penOnly = !!(st && st.prefs.penOnly);
+        const isOpen = activeMenu === 'view';
+        const hasFlag = rotDeg !== 0 || flipX || rotLock || penOnly;
+
+        btnView.className = isOpen
+          ? 'px-2 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
+          : hasFlag
+            ? 'px-2 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-400/60 text-sky-100 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition'
+            : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-200 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
+
+        const parts = [`<span class="font-mono">${zoomPct}%</span>`];
+        if (rotDeg !== 0) parts.push(`<span class="font-mono text-cyan-300">↻${rotDeg}°</span>`);
+        if (flipX) parts.push(`<span class="text-sky-300 text-[10px]">反転</span>`);
+        if (rotLock) parts.push(`<span title="回転ロック中">🔒</span>`);
+        if (penOnly) parts.push(`<span title="ペン専用モードON">🖋</span>`);
+        btnView.innerHTML = `${parts.join('')}<span class="text-[9px] opacity-75">▾</span>`;
+      }
+
+      // C) 連携・出力ボタンの状態同期（Driveランプ / 更新アラート / AI選択中）
+      if (actionBtns.length) {
+        const gdDot = document.getElementById('hdr-gdrive-dot');
+        const gdAlert = document.getElementById('hdr-gdrive-alert');
+        const aiLbl = document.getElementById('hdr-ai-label');
+        const isAiPicking = !!(aiLbl && aiLbl.textContent.includes('選択中'));
+        const hasAlert = !!(gdAlert && !gdAlert.classList.contains('hidden'));
+        const dotCls = gdDot ? gdDot.className : 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+        const isOpen = activeMenu === 'more';
+
+        btnMore.className = isOpen
+          ? 'px-2.5 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
+          : isAiPicking
+            ? 'px-2.5 py-1 rounded-lg bg-violet-600 text-white border border-violet-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition animate-pulse'
+            : hasAlert
+              ? 'px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/45 border border-amber-400/75 text-amber-100 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
+              : 'px-2.5 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-slate-100 font-semibold text-[11px] flex items-center gap-1.5 shrink-0 transition';
+
+        btnMore.innerHTML = `
+          <span class="${dotCls}"></span>
+          <span>${isAiPicking ? '✨ コマ選択中' : '連携・出力'}</span>
+          ${hasAlert ? '<span class="px-1 rounded-full bg-amber-500 text-slate-950 font-bold text-[9px] leading-tight animate-pulse">!</span>' : ''}
+          <span class="text-[9px] opacity-75">▾</span>
+        `;
+      }
+    }
+
+    let syncQueued = false;
+    function queueSync() {
+      if (syncQueued) return;
+      syncQueued = true;
+      requestAnimationFrame(() => {
+        syncQueued = false;
+        syncTriggerLabels();
       });
     }
 
-    runBtn.addEventListener('click', duplicateCurrentProject);
-    titleInput.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        duplicateCurrentProject();
-      }
+    /* ----- 7. EVENT WIRING ----- */
+    btnSnap.addEventListener('click', (e) => { e.stopPropagation(); openMenu('snap', btnSnap); });
+    btnView.addEventListener('click', (e) => { e.stopPropagation(); openMenu('view', btnView); });
+    btnMore.addEventListener('click', (e) => { e.stopPropagation(); openMenu('more', btnMore); });
+
+    popover.querySelector('#hcp-btn-expand-all')?.addEventListener('click', () => applyCompactMode(true));
+    btnCollapse.addEventListener('click', () => applyCompactMode(false));
+
+    // 定規を選んだらポップオーバーを自動で閉じる
+    if (snapGroup) {
+      snapGroup.addEventListener('click', (e) => {
+        if (e.target && e.target.closest('.snap-btn')) {
+          setTimeout(() => { closeMenu(); queueSync(); }, 0);
+        }
+      });
+    }
+
+    // 連携・出力のボタンを押したら（モーダルや全画面へ遷移するため）ポップオーバーを閉じる
+    actionBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        setTimeout(() => { closeMenu(); queueSync(); }, 0);
+      });
     });
+
+    // ポップオーバー外クリックで閉じる
+    document.addEventListener('pointerdown', (e) => {
+      if (!activeMenu) return;
+      const t = e.target;
+      if (popover.contains(t) || btnSnap.contains(t) || btnView.contains(t) || btnMore.contains(t)) return;
+      closeMenu();
+    }, true);
+
+    // Escキーで開いているポップオーバーを閉じる
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activeMenu) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeMenu();
+      }
+    }, true);
+
+    // 画面リサイズ時は位置ズレ防止のため閉じる
+    window.addEventListener('resize', () => {
+      if (activeMenu) closeMenu();
+    });
+
+    // 各種状態変化を軽量に追従（ホイールズーム・回転・Drive接続状態・AI選択中など）
+    const observeTargets = [
+      document.getElementById('hud-page-badge'),
+      document.getElementById('btn-rot-lock'),
+      document.getElementById('btn-pen-only'),
+      document.getElementById('hdr-gdrive-dot'),
+      document.getElementById('hdr-gdrive-alert'),
+      document.getElementById('hdr-ai-label'),
+      snapGroup
+    ].filter(Boolean);
+
+    const statusObs = new MutationObserver(queueSync);
+    observeTargets.forEach(el => {
+      statusObs.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
+    });
+
+    window.addEventListener('wheel', queueSync, { passive: true });
+    window.addEventListener('pointerup', queueSync, { passive: true });
+    window.addEventListener('keyup', queueSync, { passive: true });
+
+    // 初期適用
+    applyCompactMode(alwaysExpanded);
   })();
   </script>
-
 
 </body>
 </html>
