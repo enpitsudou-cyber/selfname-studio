@@ -2723,7 +2723,9 @@
       return false;
     }
 
-    function buildStrokeRenderCache(targetLayerId) {
+ 
+
+   function buildStrokeRenderCache(targetLayerId) {
       if (!state.project || !targetLayerId) return null;
       const defsBottomUp = [...getLayerDefs()].reverse();
       const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
@@ -2818,30 +2820,56 @@
       return 0;
     }
 
-    function drawHoverCursor(ctx) {
-      if (!hoverCursor.visible) return;
+   
+
+let _hoverCursorEl = null;
+    function getHoverCursorEl() {
+      if (_hoverCursorEl) return _hoverCursorEl;
+      const container = $('#stage-container');
+      if (!container) return null;
+      const el = document.createElement('div');
+      el.id = 'hover-brush-cursor';
+      el.style.cssText = 'position:absolute;top:0;left:0;box-sizing:border-box;border-radius:9999px;pointer-events:none;display:none;z-index:15;will-change:transform;';
+      container.appendChild(el);
+      _hoverCursorEl = el;
+      return el;
+    }
+
+    function updateHoverCursorDOM() {
+      const el = getHoverCursorEl();
+      if (!el) return;
+      if (!hoverCursor.visible) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+        return;
+      }
       const diam = getActiveBrushDisplayDiameter();
-      if (diam <= 0) return;
+      if (diam <= 0) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+        return;
+      }
       const r = Math.max(2, (diam * state.view.scale) * 0.5);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(hoverCursor.sx, hoverCursor.sy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(hoverCursor.sx, hoverCursor.sy, r, 0, Math.PI * 2);
+      const size = r * 2;
       const isPanelMask = state.activeTool === 'panel' && state.tools.panel.mode === 'mask';
       const isSelectBrush = state.activeTool === 'select' && (state.tools.select.shape === 'pen' || state.tools.select.shape === 'erase');
-      ctx.strokeStyle = isPanelMask
+      const ringColor = isPanelMask
         ? (state.tools.panel.maskMode === 'restore' ? 'rgba(16, 185, 129, 0.95)' : 'rgba(245, 158, 11, 0.95)')
         : isSelectBrush
           ? (state.tools.select.shape === 'erase' ? 'rgba(244, 63, 94, 0.95)' : 'rgba(56, 189, 248, 0.95)')
           : state.activeTool === 'eraser' ? 'rgba(244, 63, 94, 0.9)' : 'rgba(15, 23, 42, 0.85)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.restore();
+
+      el.style.display = 'block';
+      el.style.width = `${size}px`;
+      el.style.height = `${size}px`;
+      el.style.border = `1.5px solid ${ringColor}`;
+      el.style.boxShadow = '0 0 0 1px rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.85)';
+      el.style.transform = `translate3d(${hoverCursor.sx - r}px, ${hoverCursor.sy - r}px, 0)`;
     }
+
+    function drawHoverCursor() {
+      updateHoverCursorDOM();
+    }
+
+
 
     function requestRender() {
       if (renderQueued) return;
@@ -9096,6 +9124,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       const wPt = screenToWorld(pos.x, pos.y);
       hoverCursor.visible = !isTouch; hoverCursor.sx = pos.x; hoverCursor.sy = pos.y;
+      updateHoverCursorDOM();
 
       // Canvas rotation via Rotate tool, R + drag, or Shift + Space + drag
       if (tool === 'rotate' || rotateKeyHeld || (spaceKeyHeld && ev.shiftKey)) {
@@ -9612,10 +9641,15 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       requestRender();
     });
 
-    stageCanvas.addEventListener('pointermove', (ev) => {
+ 
+
+
+
+  stageCanvas.addEventListener('pointermove', (ev) => {
       const pos = getCanvasPos(ev);
       if (ev.pointerType !== 'touch') {
         hoverCursor.visible = true; hoverCursor.sx = pos.x; hoverCursor.sy = pos.y;
+        updateHoverCursorDOM();
         if (!activePointers.has(ev.pointerId)) {
           const hoverW = screenToWorld(pos.x, pos.y), nextHit = hitTestSnapHandles(hoverW);
           let cursorChanged = false;
@@ -9650,11 +9684,15 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             cursorChanged = true;
           }
           if (cursorChanged) updateCanvasCursor();
-          if (state.lasso && state.lasso.mode === 'polygon') state.lasso.previewPt = hoverW;
-          if (selectDragState && selectDragState.mode === 'polygon') selectDragState.previewPt = hoverW;
-          requestRender(); return;
+          let needsStageRedraw = cursorChanged;
+          if (state.lasso && state.lasso.mode === 'polygon') { state.lasso.previewPt = hoverW; needsStageRedraw = true; }
+          if (selectDragState && selectDragState.mode === 'polygon') { selectDragState.previewPt = hoverW; needsStageRedraw = true; }
+          if (needsStageRedraw) requestRender();
+          return;
         }
       }
+
+
       if (!activePointers.has(ev.pointerId)) return;
       ev.preventDefault();
       if (((activeStroke && activeStroke.pointerId === ev.pointerId) || (panelMaskStroke && panelMaskStroke.pointerId === ev.pointerId) || (layerMoveState && layerMoveState.pointerId === ev.pointerId) || (eyedropperDragState && eyedropperDragState.pointerId === ev.pointerId) || (gradientDragState && gradientDragState.pointerId === ev.pointerId) || (selectDragState && selectDragState.mode !== 'polygon' && selectDragState.pointerId === ev.pointerId)) && ev.pointerType !== 'touch' && ev.buttons === 0) { handlePointerUp(ev); return; }
@@ -10335,13 +10373,21 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
     stageCanvas.addEventListener('pointerup', handlePointerUp);
     stageCanvas.addEventListener('pointercancel', handlePointerUp);
-    stageCanvas.addEventListener('pointerleave', () => {
-      if (hoverCursor.visible || hoverDeletePanel) {
+   
+
+
+stageCanvas.addEventListener('pointerleave', () => {
+      if (hoverCursor.visible) {
         hoverCursor.visible = false;
+        updateHoverCursorDOM();
+      }
+      if (hoverDeletePanel) {
         hoverDeletePanel = null;
         requestRender();
       }
     });
+
+
     stageCanvas.addEventListener('wheel', (ev) => {
       ev.preventDefault();
       // Alt + Mouse Wheel rotates canvas on PC (Shift+Alt for fine 5° steps)
