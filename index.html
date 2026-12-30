@@ -18964,26 +18964,33 @@ _thumbPageId: pages[0] ? pages[0].id : '',
   })();
   </script>
 
-<!-- ==================== HEADER COMPACT / COLLAPSIBLE MENU ADD-ON ==================== -->
-  <script id="mbns-header-compact-addon">
+<!-- ==================== ALL-IN-ONE: LAYER MERGE (v3) + LAYER COMPACT + HEADER COLLAPSE ==================== -->
+  <script id="mbns-all-in-one-ui-merge-addon">
   (() => {
     'use strict';
 
     const api = window.__MBNS_API__;
-    const header = document.querySelector('header');
-    if (!header) return;
 
-    const PREF_EXPANDED_KEY = 'mbns_header_always_expanded_v1';
-
-    // 重複防止クリーンアップ
-    ['hcp-style', 'hcp-popover', 'hcp-btn-snap', 'hcp-btn-view', 'hcp-btn-more', 'hcp-btn-collapse'].forEach(id => {
-      document.getElementById(id)?.remove();
-    });
-
-    /* ----- 1. STYLES ----- */
-    const styleEl = document.createElement('style');
-    styleEl.id = 'hcp-style';
-    styleEl.textContent = `
+    /* =========================================================================
+       0. SHARED CSS (Prevents Tailwind CDN display-order conflicts)
+       ========================================================================= */
+    document.getElementById('mbns-aio-style')?.remove();
+    const sharedStyle = document.createElement('style');
+    sharedStyle.id = 'mbns-aio-style';
+    sharedStyle.textContent = `
+      .mbns-aio-hidden {
+        display: none !important;
+      }
+      #layer-list-drawing.lui-compact-cards > div[data-is-active="0"] {
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+      }
+      #layer-list-drawing.lui-compact-cards > div[data-is-active="0"] > div:first-child {
+        margin-bottom: 0 !important;
+      }
+      #layer-list-drawing.lui-compact-cards > div[data-is-active="0"] > div:not(:first-child) {
+        display: none !important;
+      }
       #hcp-popover .hcp-snap-in-pop {
         display: flex !important;
         flex-wrap: wrap !important;
@@ -19031,364 +19038,1340 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         font-size: 12px !important;
       }
     `;
-    document.head.appendChild(styleEl);
+    document.head.appendChild(sharedStyle);
 
-    /* ----- 2. LOCATE TARGET HEADER CONTROLS & RECORD ORIGINAL ANCHORS ----- */
-    const snapGroup = header.querySelector('div[title="スナップ定規"]');
-    const zoomOutBtn = document.getElementById('btn-zoom-out');
-    const viewGroup = zoomOutBtn ? zoomOutBtn.closest('div.flex.items-center') : null;
-    const rotSubGroup = document.getElementById('btn-rot-left')?.parentElement || null;
-
-    const actionIds = ['btn-ai-panel-top', 'btn-gdrive-top', 'btn-pdf-export-top', 'btn-export-modal', 'btn-fs-toggle'];
-    const actionBtns = actionIds.map(id => document.getElementById(id)).filter(Boolean);
-
-    const sidebarToggleBtn = document.getElementById('btn-toggle-sidebar');
-    const rightGroup = sidebarToggleBtn?.parentElement || header.lastElementChild;
-
-    function createAnchor(el, label) {
-      if (!el || !el.parentElement) return null;
-      const marker = document.createComment(`hcp-anchor-${label}`);
-      el.parentElement.insertBefore(marker, el);
-      return { el, marker };
-    }
-
-    const snapAnchor = createAnchor(snapGroup, 'snap');
-    const viewAnchor = createAnchor(viewGroup, 'view');
-    const actionAnchors = actionBtns.map((btn, i) => createAnchor(btn, `act-${i}`)).filter(Boolean);
-
-    /* ----- 3. CREATE HEADER TRIGGER BUTTONS ----- */
-    const btnSnap = document.createElement('button');
-    btnSnap.type = 'button';
-    btnSnap.id = 'hcp-btn-snap';
-    btnSnap.title = 'スナップ定規メニューを開閉';
-
-    const btnView = document.createElement('button');
-    btnView.type = 'button';
-    btnView.id = 'hcp-btn-view';
-    btnView.title = 'ズーム・反転・キャンバス回転・ペン専用モードを開閉';
-
-    const btnMore = document.createElement('button');
-    btnMore.type = 'button';
-    btnMore.id = 'hcp-btn-more';
-    btnMore.title = 'AIコマ連携・Googleドライブ・書き出し・全画面メニューを開閉';
-
-    const btnCollapse = document.createElement('button');
-    btnCollapse.type = 'button';
-    btnCollapse.id = 'hcp-btn-collapse';
-    btnCollapse.className = 'hidden px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-[10px] text-slate-300 font-semibold shrink-0 transition';
-    btnCollapse.title = 'ヘッダーのボタンを折りたたみ式に戻す';
-    btnCollapse.textContent = '▴ 折畳む';
-
-    if (snapAnchor) {
-      snapAnchor.marker.parentElement.insertBefore(btnSnap, snapAnchor.marker);
-    }
-    if (viewAnchor) {
-      viewAnchor.marker.parentElement.insertBefore(btnView, viewAnchor.marker);
-    }
-    if (rightGroup) {
-      if (sidebarToggleBtn && sidebarToggleBtn.parentElement === rightGroup) {
-        rightGroup.insertBefore(btnMore, sidebarToggleBtn);
-        rightGroup.insertBefore(btnCollapse, sidebarToggleBtn);
-      } else {
-        rightGroup.appendChild(btnMore);
-        rightGroup.appendChild(btnCollapse);
-      }
-    }
-
-    /* ----- 4. CREATE FLOATING POPOVER (ATTACHED TO BODY TO AVOID HEADER CLIPPING) ----- */
-    const popover = document.createElement('div');
-    popover.id = 'hcp-popover';
-    popover.className = 'hidden fixed z-[95] bg-[#1c1c21]/95 border border-[#4b4b56] rounded-2xl p-2.5 shadow-2xl backdrop-blur-md text-xs';
-    popover.innerHTML = `
-      <div id="hcp-sec-snap" class="hidden space-y-1.5">
-        <div class="text-[10px] font-bold text-emerald-300 px-0.5">スナップ定規</div>
-        <div id="hcp-slot-snap"></div>
-      </div>
-      <div id="hcp-sec-view" class="hidden space-y-1.5 max-w-[340px]">
-        <div class="text-[10px] font-bold text-sky-300 px-0.5">表示・ズーム・キャンバス回転</div>
-        <div id="hcp-slot-view"></div>
-      </div>
-      <div id="hcp-sec-more" class="hidden space-y-2">
-        <div class="text-[10px] font-bold text-slate-300 px-0.5">連携・書き出し・画面</div>
-        <div id="hcp-slot-more" class="hcp-actions-grid"></div>
-        <div class="pt-1.5 border-t border-[#34343c]">
-          <button type="button" id="hcp-btn-expand-all" class="w-full py-1 px-2 rounded-lg bg-[#26262e] hover:bg-[#343440] border border-[#3f3f46] text-[10px] text-slate-300 transition">
-            ↔ ヘッダーを常に全展開表示にする
-          </button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(popover);
-
-    const slotSnap = popover.querySelector('#hcp-slot-snap');
-    const slotView = popover.querySelector('#hcp-slot-view');
-    const slotMore = popover.querySelector('#hcp-slot-more');
-    const secSnap = popover.querySelector('#hcp-sec-snap');
-    const secView = popover.querySelector('#hcp-sec-view');
-    const secMore = popover.querySelector('#hcp-sec-more');
-
-    /* ----- 5. STATE & LAYOUT MODE SWITCH ----- */
-    let activeMenu = null; // null | 'snap' | 'view' | 'more'
-    let alwaysExpanded = false;
+    /* =========================================================================
+       PART 1. LAYER MERGE (v3) + LAYER COMPACT UI
+       ========================================================================= */
     try {
-      alwaysExpanded = localStorage.getItem(PREF_EXPANDED_KEY) === '1';
-    } catch (_) {}
+      if (api) {
+        const PREF_COMPACT_KEY = 'mbns_compact_layer_cards_v1';
 
-    function closeMenu() {
-      activeMenu = null;
-      popover.classList.add('hidden');
-      secSnap.classList.add('hidden');
-      secView.classList.add('hidden');
-      secMore.classList.add('hidden');
-      syncTriggerLabels();
-    }
+        const isFolderDef = (def) => !!(def && def.type === 'folder');
+        const isPanelsDef = (def) => !!(def && (def.type === 'panels' || def.id === 'panels'));
+        const isDrawableDef = (def) => !!(def && !isFolderDef(def) && !isPanelsDef(def));
 
-    function openMenu(name, triggerEl) {
-      if (alwaysExpanded) return;
-      if (activeMenu === name) {
-        closeMenu();
-        return;
-      }
-      activeMenu = name;
-      secSnap.classList.toggle('hidden', name !== 'snap');
-      secView.classList.toggle('hidden', name !== 'view');
-      secMore.classList.toggle('hidden', name !== 'more');
-
-      popover.classList.remove('hidden');
-      popover.style.visibility = 'hidden';
-      popover.style.top = '0px';
-      popover.style.left = '0px';
-
-      const rect = triggerEl.getBoundingClientRect();
-      const popW = popover.offsetWidth;
-      const popH = popover.offsetHeight;
-      const margin = 8;
-      let left = rect.left;
-      if (left + popW > window.innerWidth - margin) {
-        left = window.innerWidth - popW - margin;
-      }
-      left = Math.max(margin, left);
-
-      let top = rect.bottom + 6;
-      if (top + popH > window.innerHeight - margin) {
-        top = Math.max(margin, window.innerHeight - popH - margin);
-      }
-
-      popover.style.left = `${Math.round(left)}px`;
-      popover.style.top = `${Math.round(top)}px`;
-      popover.style.visibility = 'visible';
-      syncTriggerLabels();
-    }
-
-    function applyCompactMode(expanded) {
-      alwaysExpanded = !!expanded;
-      try { localStorage.setItem(PREF_EXPANDED_KEY, alwaysExpanded ? '1' : '0'); } catch (_) {}
-      closeMenu();
-
-      if (alwaysExpanded) {
-        // 元の位置へすべて戻す
-        if (snapAnchor) {
-          snapGroup.classList.remove('hcp-snap-in-pop');
-          snapAnchor.marker.parentElement.insertBefore(snapGroup, snapAnchor.marker.nextSibling);
+        function canvasHasPixels(canvas) {
+          if (!canvas) return false;
+          const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
+          const u32 = new Uint32Array(data.buffer);
+          for (let i = 0; i < u32.length; i++) {
+            if (u32[i] !== 0) return true;
+          }
+          return false;
         }
-        if (viewAnchor) {
-          viewGroup.classList.remove('hcp-view-in-pop');
-          if (rotSubGroup) rotSubGroup.classList.remove('hcp-rot-in-pop');
-          viewAnchor.marker.parentElement.insertBefore(viewGroup, viewAnchor.marker.nextSibling);
+
+        function hasPixelsOnOtherPages(layerId, currentPageIdx) {
+          const st = api.getState();
+          if (!st || !st.project) return false;
+          for (let i = 0; i < st.project.pages.length; i++) {
+            if (i === currentPageIdx) continue;
+            const pg = st.project.pages[i];
+            const c = pg && pg.canvases && pg.canvases[layerId];
+            if (canvasHasPixels(c)) return true;
+          }
+          return false;
         }
-        actionAnchors.forEach(a => {
-          a.marker.parentElement.insertBefore(a.el, a.marker.nextSibling);
+
+        function clearUndoHistoryUI(st) {
+          st.undoStack = [];
+          st.redoStack = [];
+          const uBtn = document.getElementById('btn-undo');
+          const rBtn = document.getElementById('btn-redo');
+          if (uBtn) uBtn.disabled = true;
+          if (rBtn) rBtn.disabled = true;
+        }
+
+        function isAnyModalOpen() {
+          const modalIds = [
+            'modal-bubble-edit', 'modal-projects', 'modal-export', 'modal-gdrive',
+            'modal-drive-conflict', 'modal-pdf-export', 'modal-manuscript-spec',
+            'modal-toolbox-config', 'modal-ai-chat-bridge', 'modal-psd-import', 'modal-image-import'
+          ];
+          return modalIds.some(id => {
+            const el = document.getElementById(id);
+            return el && !el.classList.contains('hidden');
+          });
+        }
+
+        function renderWithWhiteBorder(srcCanvas, radius = 6) {
+          const w = srcCanvas.width, h = srcCanvas.height;
+          const r = Math.max(2, Math.min(20, Number(radius) || 6));
+          const tint = api.createLayerCanvas(w, h);
+          const tCtx = tint.getContext('2d');
+          tCtx.drawImage(srcCanvas, 0, 0);
+          tCtx.globalCompositeOperation = 'source-in';
+          tCtx.fillStyle = '#ffffff';
+          tCtx.fillRect(0, 0, w, h);
+
+          const out = api.createLayerCanvas(w, h);
+          const oCtx = out.getContext('2d');
+          const rings = r > 6 ? [{ rad: r * 0.5, steps: 8 }, { rad: r, steps: 14 }] : [{ rad: r, steps: 12 }];
+          for (const ring of rings) {
+            for (let i = 0; i < ring.steps; i++) {
+              const ang = (i / ring.steps) * Math.PI * 2;
+              oCtx.drawImage(tint, Math.cos(ang) * ring.rad, Math.sin(ang) * ring.rad);
+            }
+          }
+          oCtx.drawImage(srcCanvas, 0, 0);
+          return out;
+        }
+
+        function getPreparedLayerCanvas(page, def, preset) {
+          const src = api.ensurePageLayerCanvas(page, def.id, preset);
+          return def.whiteBorder ? renderWithWhiteBorder(src, def.whiteBorderWidth || 6) : src;
+        }
+
+        function drawSingleLayerOnto(destCtx, destCanvas, upperCanvas, upperDef, effectiveOpacity) {
+          const w = destCanvas.width, h = destCanvas.height;
+          const blendRaw = upperDef.blendMode || 'source-over';
+          const blend = blendRaw === 'pass-through' ? 'source-over' : blendRaw;
+          const alpha = Math.max(0, Math.min(1, effectiveOpacity ?? (upperDef.opacity ?? 1)));
+
+          if (!upperDef.clipping) {
+            destCtx.save();
+            destCtx.globalAlpha = alpha;
+            destCtx.globalCompositeOperation = blend;
+            destCtx.drawImage(upperCanvas, 0, 0);
+            destCtx.restore();
+            return;
+          }
+
+          if (blend === 'source-over') {
+            destCtx.save();
+            destCtx.globalAlpha = alpha;
+            destCtx.globalCompositeOperation = 'source-atop';
+            destCtx.drawImage(upperCanvas, 0, 0);
+            destCtx.restore();
+            return;
+          }
+
+          const tmp = api.createLayerCanvas(w, h);
+          const tCtx = tmp.getContext('2d');
+          tCtx.drawImage(destCanvas, 0, 0);
+          tCtx.save();
+          tCtx.globalAlpha = alpha;
+          tCtx.globalCompositeOperation = blend;
+          tCtx.drawImage(upperCanvas, 0, 0);
+          tCtx.restore();
+
+          destCtx.save();
+          destCtx.globalAlpha = 1;
+          destCtx.globalCompositeOperation = 'source-atop';
+          destCtx.drawImage(tmp, 0, 0);
+          destCtx.restore();
+        }
+
+        function compositeDrawableSubset(destCtx, page, subsetBottomUp, defsAll, preset, { ignoreVisibility = false } = {}) {
+          const w = preset.canvasW, h = preset.canvasH;
+          const folderMap = new Map(defsAll.filter(isFolderDef).map(f => [f.id, f]));
+
+          let i = 0;
+          while (i < subsetBottomUp.length) {
+            const base = subsetBottomUp[i];
+            const clipped = [];
+            let j = i + 1;
+            while (j < subsetBottomUp.length && subsetBottomUp[j].clipping && (subsetBottomUp[j].parentId || null) === (base.parentId || null)) {
+              clipped.push(subsetBottomUp[j]);
+              j++;
+            }
+
+            const baseParent = base.parentId ? folderMap.get(base.parentId) : null;
+            const baseVisible = ignoreVisibility || (!!base.visible && (!baseParent || baseParent.visible));
+            if (baseVisible) {
+              const baseOp = (base.opacity ?? 1) * (baseParent ? (baseParent.opacity ?? 1) : 1);
+              const baseBlend = (base.blendMode && base.blendMode !== 'pass-through') ? base.blendMode : 'source-over';
+              const visClipped = clipped.filter(c => {
+                if (ignoreVisibility) return true;
+                const p = c.parentId ? folderMap.get(c.parentId) : null;
+                return !!c.visible && (!p || p.visible);
+              });
+
+              if (!visClipped.length) {
+                destCtx.save();
+                destCtx.globalAlpha = baseOp;
+                destCtx.globalCompositeOperation = baseBlend;
+                destCtx.drawImage(getPreparedLayerCanvas(page, base, preset), 0, 0);
+                destCtx.restore();
+              } else {
+                const scratch = api.createLayerCanvas(w, h);
+                const sCtx = scratch.getContext('2d');
+                sCtx.drawImage(getPreparedLayerCanvas(page, base, preset), 0, 0);
+                for (const cDef of visClipped) {
+                  const cParent = cDef.parentId ? folderMap.get(cDef.parentId) : null;
+                  const cOp = (cDef.opacity ?? 1) * (cParent ? (cParent.opacity ?? 1) : 1);
+                  drawSingleLayerOnto(sCtx, scratch, getPreparedLayerCanvas(page, cDef, preset), cDef, cOp);
+                }
+                destCtx.save();
+                destCtx.globalAlpha = baseOp;
+                destCtx.globalCompositeOperation = baseBlend;
+                destCtx.drawImage(scratch, 0, 0);
+                destCtx.restore();
+              }
+            }
+            i = j;
+          }
+        }
+
+        function compositeUppersOntoTarget(page, targetDef, uppersBottomUp, preset) {
+          const w = preset.canvasW, h = preset.canvasH;
+          const destCanvas = api.ensurePageLayerCanvas(page, targetDef.id, preset);
+          const destCtx = destCanvas.getContext('2d');
+          let mergedAny = false;
+
+          let i = 0;
+          while (i < uppersBottomUp.length && uppersBottomUp[i].clipping) {
+            const uDef = uppersBottomUp[i];
+            const raw = api.ensurePageLayerCanvas(page, uDef.id, preset);
+            if (canvasHasPixels(raw)) {
+              drawSingleLayerOnto(destCtx, destCanvas, getPreparedLayerCanvas(page, uDef, preset), uDef, uDef.opacity ?? 1);
+              mergedAny = true;
+            }
+            i++;
+          }
+
+          while (i < uppersBottomUp.length) {
+            const base = uppersBottomUp[i];
+            const clipped = [];
+            let j = i + 1;
+            while (j < uppersBottomUp.length && uppersBottomUp[j].clipping) {
+              clipped.push(uppersBottomUp[j]);
+              j++;
+            }
+
+            const baseRaw = api.ensurePageLayerCanvas(page, base.id, preset);
+            const baseHas = canvasHasPixels(baseRaw);
+
+            if (!clipped.length) {
+              if (baseHas) {
+                drawSingleLayerOnto(destCtx, destCanvas, getPreparedLayerCanvas(page, base, preset), base, base.opacity ?? 1);
+                mergedAny = true;
+              }
+            } else if (baseHas) {
+              const scratch = api.createLayerCanvas(w, h);
+              const sCtx = scratch.getContext('2d');
+              sCtx.drawImage(getPreparedLayerCanvas(page, base, preset), 0, 0);
+              for (const cDef of clipped) {
+                const cRaw = api.ensurePageLayerCanvas(page, cDef.id, preset);
+                if (canvasHasPixels(cRaw)) {
+                  drawSingleLayerOnto(sCtx, scratch, getPreparedLayerCanvas(page, cDef, preset), cDef, cDef.opacity ?? 1);
+                }
+              }
+              const blend = (base.blendMode && base.blendMode !== 'pass-through') ? base.blendMode : 'source-over';
+              destCtx.save();
+              destCtx.globalAlpha = base.opacity ?? 1;
+              destCtx.globalCompositeOperation = blend;
+              destCtx.drawImage(scratch, 0, 0);
+              destCtx.restore();
+              mergedAny = true;
+            }
+            i = j;
+          }
+
+          return mergedAny;
+        }
+
+        function syncHudActiveLayerLabel() {
+          const st = api.getState();
+          const badge = document.getElementById('hud-layer-badge');
+          if (!st || !st.project || !badge) return;
+          const def = api.getLayerDefs().find(d => d.id === st.activeLayer);
+          if (def) badge.textContent = `レイヤー: ${def.label}`;
+        }
+
+        // 重複防止クリーンアップ
+        ['lm-panel-box', 'lm-batch-merge-wrap', 'lui-quick-bar', 'lui-guide-toggle', 'lui-compact-style'].forEach(id => {
+          document.getElementById(id)?.remove();
         });
 
-        btnSnap.classList.add('hidden');
-        btnView.classList.add('hidden');
-        btnMore.classList.add('hidden');
-        btnCollapse.classList.remove('hidden');
-      } else {
-        // ポップオーバー内へ移動してヘッダーをスリム化
-        if (snapGroup) {
-          snapGroup.classList.add('hcp-snap-in-pop');
-          slotSnap.appendChild(snapGroup);
-          btnSnap.classList.remove('hidden');
-        } else {
-          btnSnap.classList.add('hidden');
-        }
+        const psdImportBtn = document.getElementById('btn-import-psd-layer');
+        const toolbarGrid = psdImportBtn ? psdImportBtn.parentElement : null;
+        const copyBox = document.getElementById('lc-panel-box');
+        const layerList = document.getElementById('layer-list-drawing');
+        const batchBar = document.getElementById('layer-batch-bar');
+        const guideDetail = document.getElementById('guide-detail-panel');
 
-        if (viewGroup) {
-          viewGroup.classList.add('hcp-view-in-pop');
-          if (rotSubGroup) rotSubGroup.classList.add('hcp-rot-in-pop');
-          slotView.appendChild(viewGroup);
-          btnView.classList.remove('hidden');
-        } else {
-          btnView.classList.add('hidden');
-        }
+        if (toolbarGrid && toolbarGrid.parentElement) {
+          // A) レイヤー統合ボックス
+          const mergeBox = document.createElement('div');
+          mergeBox.id = 'lm-panel-box';
+          mergeBox.className = 'mb-2 p-2 rounded-xl bg-[#222229] border border-violet-500/35 space-y-1.5 text-[11px] transition';
+          mergeBox.innerHTML = `
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" id="lm-btn-merge-down" class="px-2 py-1.5 rounded-lg bg-violet-600/30 hover:bg-violet-600/50 border border-violet-400/50 text-violet-100 font-semibold transition flex items-center justify-center gap-1" title="選択中レイヤーをすぐ下の描画レイヤーに統合します (Ctrl+E)">
+                <span id="lm-btn-merge-down-lbl">⬇ 下に統合</span>
+              </button>
+              <button type="button" id="lm-btn-merge-visible" class="px-2 py-1.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/50 text-indigo-100 font-semibold transition flex items-center justify-center gap-1" title="表示中の全描画レイヤーを1枚の新規レイヤーに結合します">
+                <span>🗂 表示を結合</span>
+              </button>
+            </div>
+            <button type="button" id="lm-btn-pick-merge" class="w-full px-2 py-1.5 rounded-lg bg-fuchsia-600/25 hover:bg-fuchsia-600/45 border border-fuchsia-400/50 text-fuchsia-100 font-semibold text-[11px] transition flex items-center justify-center gap-1" title="複数レイヤーをチェック選択して、選んだレイヤーだけを1枚に統合します">
+              <span id="lm-btn-pick-merge-lbl">☑ 複数レイヤーを選んで統合</span>
+            </button>
+            <button type="button" id="lm-btn-merge-folder" class="mbns-aio-hidden w-full px-2 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 border border-amber-400/50 text-amber-100 font-semibold text-[10px] transition" title="選択中フォルダ内の表示レイヤーを1枚に統合">📁 フォルダ内を1枚に統合</button>
+            <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] pt-0.5">
+              <label class="flex items-center gap-1 text-amber-200/90 cursor-pointer select-none" title="ONにすると全ページ一括で統合し、カスタムレイヤーを完全に削除して整理します">
+                <input type="checkbox" id="lm-opt-all-pages" class="accent-amber-400 w-3 h-3" />
+                <span id="lm-opt-all-pages-lbl">全ページ一括</span>
+              </label>
+              <label class="flex items-center gap-1 text-slate-300 cursor-pointer select-none" title="表示を結合・新規レイヤー統合したあと、元のレイヤーを自動で非表示にします">
+                <input type="checkbox" id="lm-opt-hide-src" class="accent-violet-400 w-3 h-3" />
+                <span>結合元を非表示</span>
+              </label>
+            </div>
+          `;
+          const mergeAnchor = copyBox || toolbarGrid;
+          mergeAnchor.parentElement.insertBefore(mergeBox, mergeAnchor.nextSibling);
 
-        if (actionBtns.length) {
-          actionBtns.forEach(btn => slotMore.appendChild(btn));
-          btnMore.classList.remove('hidden');
-        } else {
-          btnMore.classList.add('hidden');
-        }
+          // B) 複数選択バーに「選択レイヤーを1枚に統合」を追加
+          if (batchBar) {
+            const batchMergeWrap = document.createElement('div');
+            batchMergeWrap.id = 'lm-batch-merge-wrap';
+            batchMergeWrap.className = 'pt-1.5 border-t border-amber-500/30 space-y-1.5';
+            batchMergeWrap.innerHTML = `
+              <button type="button" id="lm-batch-merge-btn" disabled class="w-full py-1.5 px-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-[11px] transition">
+                🔗 選択レイヤーを1枚に統合（2枚以上選択）
+              </button>
+              <div class="flex items-center justify-between gap-1.5 text-[10px]">
+                <label class="flex items-center gap-1 text-slate-200 cursor-pointer select-none" title="ONにすると元レイヤーを消さずに、新規レイヤーとして統合結果を作成します">
+                  <input type="checkbox" id="lm-batch-keep-src" class="accent-violet-400 w-3 h-3" />
+                  <span>元を残して新規レイヤー化</span>
+                </label>
+                <button type="button" id="lm-batch-sel-visible" class="px-1.5 py-0.5 rounded bg-[#2b2b30] hover:bg-[#3a3a44] text-sky-200 text-[10px] shrink-0 transition" title="表示中の描画レイヤーをすべてチェック">表示を全選択</button>
+              </div>
+            `;
+            batchBar.appendChild(batchMergeWrap);
+          }
 
-        btnCollapse.classList.add('hidden');
-        syncTriggerLabels();
+          // C) 省スペース1行クイックバー
+          let activeDrawer = null; // null | 'merge' | 'copy' | 'more'
+          let compactCards = true;
+          try {
+            if (localStorage.getItem(PREF_COMPACT_KEY) === '0') compactCards = false;
+          } catch (_) {}
+
+          const quickBar = document.createElement('div');
+          quickBar.id = 'lui-quick-bar';
+          quickBar.className = 'mb-2 flex items-center gap-1 flex-wrap';
+          quickBar.innerHTML = `
+            <button type="button" id="lui-add-lyr" class="px-2 py-1.5 rounded-lg bg-sky-600/35 hover:bg-sky-600/55 border border-sky-400/50 text-sky-100 font-bold text-[11px] transition shrink-0" title="新規レイヤーを追加">＋レイヤー</button>
+            <button type="button" id="lui-add-fld" class="px-2 py-1.5 rounded-lg bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/45 text-amber-200 font-semibold text-[11px] transition shrink-0" title="新規フォルダを作成">📁</button>
+            <button type="button" id="lui-tog-merge" class="px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition flex items-center gap-1 shrink-0" title="レイヤー統合メニューを開閉 (Ctrl+E で下に統合)"><span>統合</span><span id="lui-dot-merge" class="mbns-aio-hidden w-1.5 h-1.5 rounded-full bg-amber-400"></span><span class="text-[9px] opacity-75">▾</span></button>
+            ${copyBox ? `<button type="button" id="lui-tog-copy" class="px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition flex items-center gap-1 shrink-0" title="レイヤーコピー・貼付メニューを開閉"><span>コピー</span><span id="lui-dot-copy" class="mbns-aio-hidden w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span class="text-[9px] opacity-75">▾</span></button>` : ''}
+            <button type="button" id="lui-tog-more" class="px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition flex items-center gap-0.5 shrink-0" title="枠またぎ・複数選択・画像/PSD読込メニューを開閉"><span>読込他</span><span class="text-[9px] opacity-75">▾</span></button>
+            <button type="button" id="lui-tog-compact" class="ml-auto px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold transition shrink-0" title="非選択レイヤーのボタン・スライダーを隠して一覧を見やすくする">スリムON</button>
+          `;
+          toolbarGrid.parentElement.insertBefore(quickBar, toolbarGrid);
+
+          // D) 原稿ガイド詳細パネルの折りたたみ
+          if (guideDetail && guideDetail.parentElement) {
+            let guideOpen = false;
+            const guideBtn = document.createElement('button');
+            guideBtn.type = 'button';
+            guideBtn.id = 'lui-guide-toggle';
+            guideBtn.className = 'w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[#25252c] hover:bg-[#30303a] border border-[#3a3a44] text-[11px] text-slate-300 font-semibold transition';
+            const syncGuideToggle = () => {
+              guideDetail.classList.toggle('mbns-aio-hidden', !guideOpen);
+              guideBtn.innerHTML = `<span>⚙ 原稿ガイド詳細・サイズ設定</span><span class="text-[10px] text-slate-400">${guideOpen ? '▲ 閉じる' : '▾ 開く'}</span>`;
+            };
+            guideBtn.addEventListener('click', () => {
+              guideOpen = !guideOpen;
+              syncGuideToggle();
+            });
+            guideDetail.parentElement.insertBefore(guideBtn, guideDetail);
+            syncGuideToggle();
+          }
+
+          const isAllPagesMode = () => !!document.getElementById('lm-opt-all-pages')?.checked;
+
+          const setDrawerBtnStyle = (btn, isOpen, activeColors) => {
+            if (!btn) return;
+            btn.className = isOpen
+              ? `px-2 py-1.5 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 shrink-0 ${activeColors}`
+              : 'px-2 py-1.5 rounded-lg bg-[#26262e] hover:bg-[#343440] border border-[#3f3f46] text-slate-300 text-[11px] font-semibold transition flex items-center gap-1 shrink-0';
+          };
+
+          const openDrawer = (name) => {
+            activeDrawer = (activeDrawer === name) ? null : name;
+            mergeBox.classList.toggle('mbns-aio-hidden', activeDrawer !== 'merge');
+            if (copyBox) copyBox.classList.toggle('mbns-aio-hidden', activeDrawer !== 'copy');
+            toolbarGrid.classList.toggle('mbns-aio-hidden', activeDrawer !== 'more');
+
+            setDrawerBtnStyle(document.getElementById('lui-tog-merge'), activeDrawer === 'merge', 'bg-violet-600 text-white border-violet-400');
+            setDrawerBtnStyle(document.getElementById('lui-tog-copy'), activeDrawer === 'copy', 'bg-emerald-600 text-white border-emerald-400');
+            setDrawerBtnStyle(document.getElementById('lui-tog-more'), activeDrawer === 'more', 'bg-sky-600 text-white border-sky-400');
+          };
+
+          const syncActiveCardFlags = () => {
+            if (!layerList) return;
+            const st = api.getState();
+            if (!st) return;
+            const inBatch = !!st.batchGroupMode;
+            const activeId = st.activeLayer;
+            for (const child of layerList.children) {
+              const lid = child.dataset && child.dataset.layerId;
+              if (!lid) continue;
+              child.dataset.isActive = (!inBatch && lid === activeId) ? '1' : '0';
+            }
+          };
+
+          const syncCompactCardsUI = () => {
+            const btn = document.getElementById('lui-tog-compact');
+            if (layerList) layerList.classList.toggle('lui-compact-cards', compactCards);
+            if (btn) {
+              btn.className = compactCards
+                ? 'ml-auto px-1.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/60 text-sky-200 text-[10px] font-bold transition shrink-0'
+                : 'ml-auto px-1.5 py-1.5 rounded-lg bg-[#26262e] hover:bg-[#343440] border border-[#3f3f46] text-slate-400 text-[10px] font-semibold transition shrink-0';
+              btn.textContent = compactCards ? 'スリムON' : '全展開';
+            }
+            syncActiveCardFlags();
+          };
+
+          const syncIndicatorDots = () => {
+            const mergeDot = document.getElementById('lui-dot-merge');
+            if (mergeDot) mergeDot.classList.toggle('mbns-aio-hidden', !isAllPagesMode());
+
+            const copyDot = document.getElementById('lui-dot-copy');
+            const pasteBtn = document.getElementById('lc-btn-paste-layer');
+            if (copyDot && pasteBtn) copyDot.classList.toggle('mbns-aio-hidden', !!pasteBtn.disabled);
+          };
+
+          const syncBatchMergeUI = () => {
+            const st = api.getState();
+            if (!st) return;
+            const inBatch = !!st.batchGroupMode;
+            const count = st.batchSelectedLayerIds ? st.batchSelectedLayerIds.size : 0;
+            const allOn = isAllPagesMode();
+
+            const pickBtn = document.getElementById('lm-btn-pick-merge');
+            const pickLbl = document.getElementById('lm-btn-pick-merge-lbl');
+            if (pickBtn) {
+              pickBtn.className = inBatch
+                ? 'w-full px-2 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 border border-fuchsia-300 text-white font-bold text-[11px] transition flex items-center justify-center gap-1 shadow'
+                : 'w-full px-2 py-1.5 rounded-lg bg-fuchsia-600/25 hover:bg-fuchsia-600/45 border border-fuchsia-400/50 text-fuchsia-100 font-semibold text-[11px] transition flex items-center justify-center gap-1';
+            }
+            if (pickLbl) {
+              pickLbl.textContent = inBatch
+                ? `☑ 選択モード中（${count}枚選択・クリックで終了）`
+                : '☑ 複数レイヤーを選んで統合';
+            }
+
+            const batchMergeBtn = document.getElementById('lm-batch-merge-btn');
+            if (batchMergeBtn) {
+              batchMergeBtn.disabled = count < 2;
+              batchMergeBtn.textContent = count < 2
+                ? '🔗 選択レイヤーを1枚に統合（2枚以上選択）'
+                : allOn
+                  ? `🔗 選択した ${count}枚を全P一括で1枚に統合`
+                  : `🔗 選択した ${count}枚を1枚に統合`;
+            }
+          };
+
+          const syncAllPagesVisual = () => {
+            const allOn = isAllPagesMode();
+            const btn = document.getElementById('lm-btn-merge-down');
+            const btnLbl = document.getElementById('lm-btn-merge-down-lbl');
+            const optLbl = document.getElementById('lm-opt-all-pages-lbl');
+
+            mergeBox.classList.toggle('border-amber-400/75', allOn);
+            mergeBox.classList.toggle('bg-amber-950/25', allOn);
+            mergeBox.classList.toggle('border-violet-500/35', !allOn);
+            mergeBox.classList.toggle('bg-[#222229]', !allOn);
+
+            if (btn) {
+              btn.className = allOn
+                ? 'px-2 py-1.5 rounded-lg bg-amber-600/40 hover:bg-amber-600/60 border border-amber-400/75 text-amber-100 font-bold transition flex items-center justify-center gap-1'
+                : 'px-2 py-1.5 rounded-lg bg-violet-600/30 hover:bg-violet-600/50 border border-violet-400/50 text-violet-100 font-semibold transition flex items-center justify-center gap-1';
+            }
+            if (btnLbl) btnLbl.textContent = allOn ? '⬇ 全P下に統合' : '⬇ 下に統合';
+            if (optLbl) optLbl.classList.toggle('font-bold', allOn);
+            syncBatchMergeUI();
+            syncIndicatorDots();
+          };
+
+          const refreshLayerUI = () => {
+            const st = api.getState();
+            if (st && st.project) {
+              const activeDef = api.getLayerDefs().find(d => d.id === st.activeLayer);
+              const fldBtn = document.getElementById('lm-btn-merge-folder');
+              if (fldBtn) fldBtn.classList.toggle('mbns-aio-hidden', !isFolderDef(activeDef));
+            }
+            syncActiveCardFlags();
+            syncBatchMergeUI();
+            syncIndicatorDots();
+          };
+
+          function selectAllVisibleDrawablesForBatch() {
+            const st = api.getState();
+            if (!st || !st.project || !st.batchGroupMode) return;
+            const defs = api.getLayerDefs();
+            const folderMap = new Map(defs.filter(isFolderDef).map(f => [f.id, f]));
+            st.batchSelectedLayerIds.clear();
+            defs.forEach(d => {
+              if (!isDrawableDef(d) || !d.visible) return;
+              const pf = d.parentId ? folderMap.get(d.parentId) : null;
+              if (pf && !pf.visible) return;
+              st.batchSelectedLayerIds.add(d.id);
+            });
+            const count = st.batchSelectedLayerIds.size;
+            const countEl = document.getElementById('layer-batch-count');
+            const commitBtn = document.getElementById('btn-batch-commit');
+            if (countEl) countEl.textContent = `まとめるレイヤーを選択 (${count}枚)`;
+            if (commitBtn) commitBtn.disabled = count === 0;
+            api.renderLayersPanel();
+            refreshLayerUI();
+          }
+
+          function mergeBatchSelectedLayers() {
+            const st = api.getState();
+            if (!st || !st.project) return;
+            const selSet = st.batchSelectedLayerIds;
+            if (!selSet || selSet.size < 2) {
+              api.showToast('統合するレイヤーを2枚以上チェックしてください', 1800);
+              return;
+            }
+
+            const pages = st.project.pages || [];
+            const pageIdx = st.currentPageIdx;
+            const allPages = isAllPagesMode();
+            const targetIndices = allPages ? pages.map((_, i) => i) : [pageIdx];
+            const keepSources = !!document.getElementById('lm-batch-keep-src')?.checked;
+            const hideSrc = !!document.getElementById('lm-opt-hide-src')?.checked;
+            const preset = api.getPreset();
+            const defs = api.getLayerDefs();
+            const selectedBottomUp = [...defs].reverse().filter(d => isDrawableDef(d) && selSet.has(d.id));
+            if (selectedBottomUp.length < 2) {
+              api.showToast('統合できる描画レイヤーを2枚以上選択してください', 1800);
+              return;
+            }
+
+            if (keepSources) {
+              const mergedByPage = new Map();
+              for (const idx of targetIndices) {
+                const pg = pages[idx];
+                const merged = api.createLayerCanvas(preset.canvasW, preset.canvasH);
+                compositeDrawableSubset(merged.getContext('2d'), pg, selectedBottomUp, defs, preset, { ignoreVisibility: true });
+                if (canvasHasPixels(merged)) mergedByPage.set(idx, merged);
+              }
+              const topSelectedDef = selectedBottomUp[selectedBottomUp.length - 1];
+              const topIdx = defs.indexOf(topSelectedDef);
+              const sharedParent = selectedBottomUp.every(d => (d.parentId || null) === (topSelectedDef.parentId || null))
+                ? (topSelectedDef.parentId || null)
+                : null;
+              const newId = api.uid('lyr');
+              const newLabel = allPages ? `選択統合_${selectedBottomUp.length}枚` : `選択統合_P${pageIdx + 1}`;
+              const newDef = {
+                id: newId, type: 'layer', parentId: sharedParent, label: newLabel,
+                accent: '#e879f9', visible: true, opacity: 1.0, blendMode: 'source-over',
+                clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+              };
+
+              defs.splice(Math.max(0, topIdx), 0, newDef);
+              api.getLayerDefs();
+              pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
+
+              if (allPages) clearUndoHistoryUI(st);
+              else api.pushUndo(`選択レイヤー統合 (${selectedBottomUp.length}枚)`);
+
+              for (const [idx, canvas] of mergedByPage.entries()) {
+                api.ensurePageLayerCanvas(pages[idx], newId, preset).getContext('2d').drawImage(canvas, 0, 0);
+              }
+              if (hideSrc) selectedBottomUp.forEach(d => { d.visible = false; });
+
+              st.activeLayer = newId;
+              document.getElementById('btn-batch-cancel')?.click();
+              syncHudActiveLayerLabel();
+              api.renderLayersPanel();
+              api.scheduleSaveAndThumbs(targetIndices);
+              api.requestRender();
+              api.showToast(
+                allPages
+                  ? `全${pages.length}Pで選択した${selectedBottomUp.length}枚を「${newLabel}」に統合しました`
+                  : `P${pageIdx + 1} で選択した${selectedBottomUp.length}枚を「${newLabel}」に統合しました`,
+                2400
+              );
+              return;
+            }
+
+            const targetDef = selectedBottomUp[0];
+            const uppersBottomUp = selectedBottomUp.slice(1);
+            const removableIds = new Set();
+            let keptCount = 0;
+
+            for (const uDef of uppersBottomUp) {
+              if (!uDef.builtin && (allPages || !hasPixelsOnOtherPages(uDef.id, pageIdx))) {
+                removableIds.add(uDef.id);
+              } else {
+                keptCount++;
+              }
+            }
+
+            const willModifyStructure = allPages || removableIds.size > 0;
+            if (!willModifyStructure) {
+              api.pushUndo(`選択レイヤー統合 (${selectedBottomUp.length}枚 → ${targetDef.label})`);
+            }
+
+            for (const idx of targetIndices) {
+              const pg = pages[idx];
+              compositeUppersOntoTarget(pg, targetDef, uppersBottomUp, preset);
+              for (const uDef of uppersBottomUp) {
+                const uCanvas = api.ensurePageLayerCanvas(pg, uDef.id, preset);
+                uCanvas.getContext('2d').clearRect(0, 0, uCanvas.width, uCanvas.height);
+              }
+            }
+
+            targetDef.visible = true;
+            if (targetDef.parentId) {
+              const pFld = defs.find(d => d.id === targetDef.parentId);
+              if (pFld) pFld.visible = true;
+            }
+
+            if (removableIds.size > 0) {
+              const keptDefs = defs.filter(d => !removableIds.has(d.id));
+              defs.length = 0;
+              keptDefs.forEach(d => defs.push(d));
+              api.getLayerDefs();
+              pages.forEach(pg => {
+                if (!pg.canvases) return;
+                removableIds.forEach(id => { delete pg.canvases[id]; });
+              });
+            }
+
+            if (willModifyStructure) clearUndoHistoryUI(st);
+
+            st.activeLayer = targetDef.id;
+            document.getElementById('btn-batch-cancel')?.click();
+            syncHudActiveLayerLabel();
+            api.renderLayersPanel();
+            api.scheduleSaveAndThumbs(targetIndices);
+            api.requestRender();
+
+            const scopeTxt = allPages ? `全${pages.length}Pで` : `P${pageIdx + 1} で`;
+            const extraTxt = removableIds.size > 0
+              ? `（${removableIds.size}枚を削除${keptCount > 0 ? `・${keptCount}枚は保護のため枠を保持` : ''}）`
+              : (keptCount > 0 ? '（基本レイヤー／他ページに絵があるため枠を保持）' : '');
+            api.showToast(`${scopeTxt}選択した${selectedBottomUp.length}枚を「${targetDef.label}」に統合しました${extraTxt}`, 2800);
+          }
+
+          function mergeActiveLayerDown() {
+            const st = api.getState();
+            if (!st || !st.project) return;
+            const pages = st.project.pages || [];
+            const pageIdx = st.currentPageIdx;
+            const curPage = pages[pageIdx];
+            if (!curPage) return;
+
+            const preset = api.getPreset();
+            const defs = api.getLayerDefs();
+            const activeIdx = defs.findIndex(d => d.id === st.activeLayer);
+            const upperDef = defs[activeIdx];
+
+            if (!upperDef || !isDrawableDef(upperDef)) {
+              if (isFolderDef(upperDef)) {
+                mergeSelectedFolder();
+                return;
+              }
+              api.showToast('統合したい描画レイヤーを選択してください', 1800);
+              return;
+            }
+
+            let lowerIdx = -1;
+            for (let i = activeIdx + 1; i < defs.length; i++) {
+              if (isDrawableDef(defs[i]) && (defs[i].parentId || null) === (upperDef.parentId || null)) {
+                lowerIdx = i;
+                break;
+              }
+            }
+            if (lowerIdx < 0) {
+              for (let i = activeIdx + 1; i < defs.length; i++) {
+                if (isDrawableDef(defs[i])) {
+                  lowerIdx = i;
+                  break;
+                }
+              }
+            }
+            if (lowerIdx < 0) {
+              api.showToast('これより下に統合できる描画レイヤーがありません', 1800);
+              return;
+            }
+
+            const lowerDef = defs[lowerIdx];
+            const allPages = isAllPagesMode();
+
+            if (allPages) {
+              let mergedPagesCount = 0;
+              const allIndices = [];
+              for (let i = 0; i < pages.length; i++) {
+                allIndices.push(i);
+                const pg = pages[i];
+                const upperRaw = api.ensurePageLayerCanvas(pg, upperDef.id, preset);
+                if (canvasHasPixels(upperRaw)) {
+                  const lowerCanvas = api.ensurePageLayerCanvas(pg, lowerDef.id, preset);
+                  const preparedUpper = getPreparedLayerCanvas(pg, upperDef, preset);
+                  drawSingleLayerOnto(lowerCanvas.getContext('2d'), lowerCanvas, preparedUpper, upperDef, upperDef.opacity ?? 1);
+                  upperRaw.getContext('2d').clearRect(0, 0, upperRaw.width, upperRaw.height);
+                  mergedPagesCount++;
+                }
+              }
+
+              lowerDef.visible = true;
+              if (lowerDef.parentId) {
+                const pFld = defs.find(d => d.id === lowerDef.parentId);
+                if (pFld) pFld.visible = true;
+              }
+
+              const removedLayer = !upperDef.builtin;
+              if (removedLayer) {
+                defs.splice(activeIdx, 1);
+                api.getLayerDefs();
+                pages.forEach(pg => {
+                  if (pg.canvases) delete pg.canvases[upperDef.id];
+                });
+              }
+
+              clearUndoHistoryUI(st);
+              st.activeLayer = lowerDef.id;
+              syncHudActiveLayerLabel();
+              api.renderLayersPanel();
+              api.scheduleSaveAndThumbs(allIndices);
+              api.requestRender();
+
+              api.showToast(
+                removedLayer
+                  ? `全${pages.length}Pで「${upperDef.label}」を「${lowerDef.label}」へ一括統合し、レイヤーを削除しました（描画あり${mergedPagesCount}P）`
+                  : `全${pages.length}Pで「${upperDef.label}」を「${lowerDef.label}」へ一括統合しました（基本レイヤーのため枠は保持）`,
+                2800
+              );
+              return;
+            }
+
+            const upperCanvasRaw = api.ensurePageLayerCanvas(curPage, upperDef.id, preset);
+            const upperHasDrawing = canvasHasPixels(upperCanvasRaw);
+            const lowerCanvas = api.ensurePageLayerCanvas(curPage, lowerDef.id, preset);
+            const canRemoveDef = !upperDef.builtin && !hasPixelsOnOtherPages(upperDef.id, pageIdx);
+
+            if (!canRemoveDef) {
+              api.pushUndo(`下に統合 (${upperDef.label} → ${lowerDef.label})`);
+            }
+
+            if (upperHasDrawing) {
+              const preparedUpper = getPreparedLayerCanvas(curPage, upperDef, preset);
+              drawSingleLayerOnto(lowerCanvas.getContext('2d'), lowerCanvas, preparedUpper, upperDef, upperDef.opacity ?? 1);
+            }
+
+            upperCanvasRaw.getContext('2d').clearRect(0, 0, upperCanvasRaw.width, upperCanvasRaw.height);
+
+            lowerDef.visible = true;
+            if (lowerDef.parentId) {
+              const pFld = defs.find(d => d.id === lowerDef.parentId);
+              if (pFld) pFld.visible = true;
+            }
+
+            if (canRemoveDef) {
+              defs.splice(activeIdx, 1);
+              api.getLayerDefs();
+              pages.forEach(pg => {
+                if (pg.canvases) delete pg.canvases[upperDef.id];
+              });
+              clearUndoHistoryUI(st);
+              st.activeLayer = lowerDef.id;
+              syncHudActiveLayerLabel();
+              api.renderLayersPanel();
+              api.scheduleSaveAndThumbs([pageIdx]);
+              api.requestRender();
+              api.showToast(`「${upperDef.label}」を「${lowerDef.label}」に統合しました`, 2000);
+            } else {
+              st.activeLayer = lowerDef.id;
+              syncHudActiveLayerLabel();
+              api.renderLayersPanel();
+              api.scheduleSaveAndThumbs([pageIdx]);
+              api.requestRender();
+              const reason = upperDef.builtin ? '基本レイヤーのため枠は残しました' : '他ページに絵があるため枠を残しました（整理するには「全ページ一括」をON）';
+              api.showToast(`P${pageIdx + 1} で「${upperDef.label}」を「${lowerDef.label}」へ統合しました（${reason}）`, 2800);
+            }
+          }
+
+          function mergeVisibleLayersToNew() {
+            const st = api.getState();
+            if (!st || !st.project) return;
+            const pages = st.project.pages || [];
+            const pageIdx = st.currentPageIdx;
+            const allPages = isAllPagesMode();
+            const targetIndices = allPages ? pages.map((_, i) => i) : [pageIdx];
+            const preset = api.getPreset();
+            const defs = api.getLayerDefs();
+            const folderMap = new Map(defs.filter(isFolderDef).map(f => [f.id, f]));
+            const visibleDrawablesBottomUp = [...defs].reverse().filter(d => {
+              if (!isDrawableDef(d) || !d.visible) return false;
+              const pf = d.parentId ? folderMap.get(d.parentId) : null;
+              return !pf || pf.visible;
+            });
+
+            if (!visibleDrawablesBottomUp.length) {
+              api.showToast('結合できる表示中の描画レイヤーがありません', 1800);
+              return;
+            }
+
+            const mergedByPage = new Map();
+            for (const idx of targetIndices) {
+              const pg = pages[idx];
+              const merged = api.createLayerCanvas(preset.canvasW, preset.canvasH);
+              compositeDrawableSubset(merged.getContext('2d'), pg, visibleDrawablesBottomUp, defs, preset);
+              if (canvasHasPixels(merged)) mergedByPage.set(idx, merged);
+            }
+
+            if (mergedByPage.size === 0) {
+              api.showToast('表示レイヤーに結合できる描画内容がありません', 1800);
+              return;
+            }
+
+            const newId = api.uid('lyr');
+            const newLabel = allPages ? '統合レイヤー_全P' : `統合レイヤー_P${pageIdx + 1}`;
+            const newDef = {
+              id: newId, type: 'layer', parentId: null, label: newLabel,
+              accent: '#a78bfa', visible: true, opacity: 1.0, blendMode: 'source-over',
+              clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+            };
+
+            const pIdx = defs.findIndex(isPanelsDef);
+            defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newDef);
+            api.getLayerDefs();
+            pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
+
+            if (allPages) clearUndoHistoryUI(st);
+            else api.pushUndo(`表示レイヤーを結合 (${newLabel})`);
+
+            for (const [idx, canvas] of mergedByPage.entries()) {
+              api.ensurePageLayerCanvas(pages[idx], newId, preset).getContext('2d').drawImage(canvas, 0, 0);
+            }
+            if (document.getElementById('lm-opt-hide-src')?.checked) {
+              visibleDrawablesBottomUp.forEach(d => { d.visible = false; });
+            }
+
+            st.activeLayer = newId;
+            syncHudActiveLayerLabel();
+            api.renderLayersPanel();
+            api.scheduleSaveAndThumbs(targetIndices);
+            api.requestRender();
+            api.showToast(
+              allPages
+                ? `全${pages.length}Pの表示レイヤーを「${newLabel}」に結合しました`
+                : `P${pageIdx + 1} の表示レイヤーを「${newLabel}」に結合しました`,
+              2200
+            );
+          }
+
+          function mergeSelectedFolder() {
+            const st = api.getState();
+            if (!st || !st.project) return;
+            const pages = st.project.pages || [];
+            const pageIdx = st.currentPageIdx;
+            const allPages = isAllPagesMode();
+            const targetIndices = allPages ? pages.map((_, i) => i) : [pageIdx];
+            const preset = api.getPreset();
+            const defs = api.getLayerDefs();
+            const fldIdx = defs.findIndex(d => d.id === st.activeLayer && isFolderDef(d));
+            if (fldIdx < 0) {
+              api.showToast('統合したいフォルダを選択してください', 1800);
+              return;
+            }
+
+            const folder = defs[fldIdx];
+            const childrenBottomUp = [...defs].reverse().filter(d => isDrawableDef(d) && d.parentId === folder.id && d.visible);
+            if (!childrenBottomUp.length) {
+              api.showToast(`フォルダ「${folder.label}」内に表示中のレイヤーがありません`, 1800);
+              return;
+            }
+
+            const mergedByPage = new Map();
+            for (const idx of targetIndices) {
+              const pg = pages[idx];
+              const merged = api.createLayerCanvas(preset.canvasW, preset.canvasH);
+              compositeDrawableSubset(merged.getContext('2d'), pg, childrenBottomUp, defs, preset);
+              if (canvasHasPixels(merged)) mergedByPage.set(idx, merged);
+            }
+
+            if (mergedByPage.size === 0) {
+              api.showToast(`フォルダ「${folder.label}」には統合できる描画内容がありません`, 1800);
+              return;
+            }
+
+            const newId = api.uid('lyr');
+            const newLabel = `${folder.label}_統合`;
+            const newDef = {
+              id: newId, type: 'layer', parentId: null, label: newLabel,
+              accent: '#fbbf24', visible: true, opacity: folder.opacity ?? 1.0,
+              blendMode: (folder.blendMode && folder.blendMode !== 'pass-through') ? folder.blendMode : 'source-over',
+              clipping: !!folder.clipping, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+            };
+
+            defs.splice(fldIdx, 0, newDef);
+            api.getLayerDefs();
+            pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
+
+            if (allPages) clearUndoHistoryUI(st);
+            else api.pushUndo(`フォルダ統合 (${newLabel})`);
+
+            for (const [idx, canvas] of mergedByPage.entries()) {
+              api.ensurePageLayerCanvas(pages[idx], newId, preset).getContext('2d').drawImage(canvas, 0, 0);
+            }
+            if (document.getElementById('lm-opt-hide-src')?.checked) {
+              folder.visible = false;
+            }
+
+            st.activeLayer = newId;
+            syncHudActiveLayerLabel();
+            api.renderLayersPanel();
+            api.scheduleSaveAndThumbs(targetIndices);
+            api.requestRender();
+            api.showToast(
+              allPages
+                ? `全${pages.length}Pでフォルダ「${folder.label}」を「${newLabel}」に統合しました`
+                : `P${pageIdx + 1} でフォルダ「${folder.label}」を「${newLabel}」に統合しました`,
+              2200
+            );
+          }
+
+          // イベント結線
+          document.getElementById('lui-add-lyr')?.addEventListener('click', () => document.getElementById('btn-add-layer')?.click());
+          document.getElementById('lui-add-fld')?.addEventListener('click', () => document.getElementById('btn-add-folder')?.click());
+          document.getElementById('lui-tog-merge')?.addEventListener('click', () => openDrawer('merge'));
+          document.getElementById('lui-tog-copy')?.addEventListener('click', () => openDrawer('copy'));
+          document.getElementById('lui-tog-more')?.addEventListener('click', () => openDrawer('more'));
+          document.getElementById('lui-tog-compact')?.addEventListener('click', () => {
+            compactCards = !compactCards;
+            try { localStorage.setItem(PREF_COMPACT_KEY, compactCards ? '1' : '0'); } catch (_) {}
+            syncCompactCardsUI();
+          });
+
+          document.getElementById('lm-btn-merge-down')?.addEventListener('click', mergeActiveLayerDown);
+          document.getElementById('lm-btn-merge-visible')?.addEventListener('click', mergeVisibleLayersToNew);
+          document.getElementById('lm-btn-merge-folder')?.addEventListener('click', mergeSelectedFolder);
+          document.getElementById('lm-opt-all-pages')?.addEventListener('change', syncAllPagesVisual);
+
+          document.getElementById('lm-btn-pick-merge')?.addEventListener('click', () => {
+            const st = api.getState();
+            if (!st) return;
+            if (st.batchGroupMode) {
+              document.getElementById('btn-batch-cancel')?.click();
+            } else {
+              document.getElementById('btn-group-select-mode')?.click();
+              api.showToast('統合したいレイヤーを2枚以上チェックして「🔗 選択レイヤーを1枚に統合」を押してください', 2400);
+            }
+            setTimeout(() => {
+              if (activeDrawer !== null) openDrawer(null);
+              refreshLayerUI();
+            }, 0);
+          });
+
+          ['btn-group-select-mode', 'btn-add-over-panel-layer'].forEach(id => {
+            document.getElementById(id)?.addEventListener('click', () => {
+              setTimeout(() => {
+                if (activeDrawer !== null) openDrawer(null);
+                refreshLayerUI();
+              }, 0);
+            });
+          });
+
+          document.getElementById('lm-batch-merge-btn')?.addEventListener('click', mergeBatchSelectedLayers);
+          document.getElementById('lm-batch-sel-visible')?.addEventListener('click', selectAllVisibleDrawablesForBatch);
+
+          // Ctrl+E / Cmd+E ショートカット
+          window.addEventListener('keydown', (e) => {
+            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+            if (e.key.toLowerCase() !== 'e') return;
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            if (isAnyModalOpen()) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const st = api.getState();
+            if (st && st.batchGroupMode) mergeBatchSelectedLayers();
+            else mergeActiveLayerDown();
+          }, true);
+
+          if (layerList) {
+            const listObs = new MutationObserver(refreshLayerUI);
+            listObs.observe(layerList, { childList: true });
+            layerList.addEventListener('click', () => setTimeout(refreshLayerUI, 0));
+          }
+          if (batchBar) {
+            const barObs = new MutationObserver(refreshLayerUI);
+            barObs.observe(batchBar, { attributes: true, attributeFilter: ['class'] });
+          }
+          const batchCountEl = document.getElementById('layer-batch-count');
+          if (batchCountEl) {
+            const cntObs = new MutationObserver(syncBatchMergeUI);
+            cntObs.observe(batchCountEl, { childList: true, characterData: true, subtree: true });
+          }
+          const pasteBtn = document.getElementById('lc-btn-paste-layer');
+          if (pasteBtn) {
+            const pasteObs = new MutationObserver(syncIndicatorDots);
+            pasteObs.observe(pasteBtn, { attributes: true, attributeFilter: ['disabled'] });
+          }
+
+          // 初期状態を確実に適用（load後にも再同期）
+          openDrawer(null);
+          syncAllPagesVisual();
+          syncCompactCardsUI();
+          refreshLayerUI();
+          window.addEventListener('load', () => setTimeout(refreshLayerUI, 120));
+        }
       }
+    } catch (err) {
+      console.error('[All-in-One Layer Module Error]', err);
     }
 
-    /* ----- 6. LIVE STATUS BADGES ON COLLAPSED HEADER BUTTONS ----- */
-    function syncTriggerLabels() {
-      if (alwaysExpanded) return;
+    /* =========================================================================
+       PART 2. HEADER COLLAPSIBLE MENUS
+       ========================================================================= */
+    try {
+      const header = document.querySelector('header');
+      if (header) {
+        const PREF_EXPANDED_KEY = 'mbns_header_always_expanded_v1';
 
-      // A) 定規ボタンの状態同期
-      if (snapGroup) {
-        const activeSnap = snapGroup.querySelector('.snap-btn.active');
-        const snapKey = activeSnap?.dataset?.snap || 'off';
-        const snapText = (activeSnap?.textContent || '定規なし').trim();
-        const isOn = snapKey !== 'off';
-        const isOpen = activeMenu === 'snap';
-        btnSnap.className = isOpen
-          ? 'px-2 py-1 rounded-lg bg-emerald-600 text-white border border-emerald-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
-          : isOn
-            ? 'px-2 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/70 text-emerald-200 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
-            : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-300 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
-        btnSnap.innerHTML = `<span>📐</span><span>${isOn ? snapText : '定規'}</span><span class="text-[9px] opacity-75">▾</span>`;
-      }
+        ['hcp-style', 'hcp-popover', 'hcp-btn-snap', 'hcp-btn-view', 'hcp-btn-more', 'hcp-btn-collapse'].forEach(id => {
+          document.getElementById(id)?.remove();
+        });
 
-      // B) 表示・回転ボタンの状態同期
-      if (viewGroup) {
-        const st = api ? api.getState() : null;
-        const zoomPct = st ? Math.round((st.view.scale || 1) * 100) : (document.getElementById('hud-zoom')?.value || '100');
-        const rotDeg = st
-          ? (() => {
-              const d = Math.round(((st.view.rotation || 0) * 180) / Math.PI);
-              return d === -180 ? 180 : (Object.is(d, -0) ? 0 : d);
-            })()
-          : (parseInt(document.getElementById('hud-rot')?.value, 10) || 0);
-        const flipX = !!(st && st.view.flipX);
-        const rotLock = !!(st && st.prefs.rotLock);
-        const penOnly = !!(st && st.prefs.penOnly);
-        const isOpen = activeMenu === 'view';
-        const hasFlag = rotDeg !== 0 || flipX || rotLock || penOnly;
+        const snapGroup = header.querySelector('div[title="スナップ定規"]');
+        const zoomOutBtn = document.getElementById('btn-zoom-out');
+        const viewGroup = zoomOutBtn ? zoomOutBtn.closest('div.flex.items-center') : null;
+        const rotSubGroup = document.getElementById('btn-rot-left')?.parentElement || null;
 
-        btnView.className = isOpen
-          ? 'px-2 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
-          : hasFlag
-            ? 'px-2 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-400/60 text-sky-100 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition'
-            : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-200 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
+        const actionIds = ['btn-ai-panel-top', 'btn-gdrive-top', 'btn-pdf-export-top', 'btn-export-modal', 'btn-fs-toggle'];
+        const actionBtns = actionIds.map(id => document.getElementById(id)).filter(Boolean);
 
-        const parts = [`<span class="font-mono">${zoomPct}%</span>`];
-        if (rotDeg !== 0) parts.push(`<span class="font-mono text-cyan-300">↻${rotDeg}°</span>`);
-        if (flipX) parts.push(`<span class="text-sky-300 text-[10px]">反転</span>`);
-        if (rotLock) parts.push(`<span title="回転ロック中">🔒</span>`);
-        if (penOnly) parts.push(`<span title="ペン専用モードON">🖋</span>`);
-        btnView.innerHTML = `${parts.join('')}<span class="text-[9px] opacity-75">▾</span>`;
-      }
+        const sidebarToggleBtn = document.getElementById('btn-toggle-sidebar');
+        const rightGroup = sidebarToggleBtn?.parentElement || header.lastElementChild;
 
-      // C) 連携・出力ボタンの状態同期（Driveランプ / 更新アラート / AI選択中）
-      if (actionBtns.length) {
-        const gdDot = document.getElementById('hdr-gdrive-dot');
-        const gdAlert = document.getElementById('hdr-gdrive-alert');
-        const aiLbl = document.getElementById('hdr-ai-label');
-        const isAiPicking = !!(aiLbl && aiLbl.textContent.includes('選択中'));
-        const hasAlert = !!(gdAlert && !gdAlert.classList.contains('hidden'));
-        const dotCls = gdDot ? gdDot.className : 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
-        const isOpen = activeMenu === 'more';
+        const createAnchor = (el, label) => {
+          if (!el || !el.parentElement) return null;
+          const marker = document.createComment(`hcp-anchor-${label}`);
+          el.parentElement.insertBefore(marker, el);
+          return { el, marker };
+        };
 
-        btnMore.className = isOpen
-          ? 'px-2.5 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
-          : isAiPicking
-            ? 'px-2.5 py-1 rounded-lg bg-violet-600 text-white border border-violet-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition animate-pulse'
-            : hasAlert
-              ? 'px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/45 border border-amber-400/75 text-amber-100 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
-              : 'px-2.5 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-slate-100 font-semibold text-[11px] flex items-center gap-1.5 shrink-0 transition';
+        const snapAnchor = createAnchor(snapGroup, 'snap');
+        const viewAnchor = createAnchor(viewGroup, 'view');
+        const actionAnchors = actionBtns.map((btn, i) => createAnchor(btn, `act-${i}`)).filter(Boolean);
 
-        btnMore.innerHTML = `
-          <span class="${dotCls}"></span>
-          <span>${isAiPicking ? '✨ コマ選択中' : '連携・出力'}</span>
-          ${hasAlert ? '<span class="px-1 rounded-full bg-amber-500 text-slate-950 font-bold text-[9px] leading-tight animate-pulse">!</span>' : ''}
-          <span class="text-[9px] opacity-75">▾</span>
+        const btnSnap = document.createElement('button');
+        btnSnap.type = 'button';
+        btnSnap.id = 'hcp-btn-snap';
+        btnSnap.title = 'スナップ定規メニューを開閉';
+
+        const btnView = document.createElement('button');
+        btnView.type = 'button';
+        btnView.id = 'hcp-btn-view';
+        btnView.title = 'ズーム・反転・キャンバス回転・ペン専用モードを開閉';
+
+        const btnMore = document.createElement('button');
+        btnMore.type = 'button';
+        btnMore.id = 'hcp-btn-more';
+        btnMore.title = 'AIコマ連携・Googleドライブ・書き出し・全画面メニューを開閉';
+
+        const btnCollapse = document.createElement('button');
+        btnCollapse.type = 'button';
+        btnCollapse.id = 'hcp-btn-collapse';
+        btnCollapse.className = 'mbns-aio-hidden px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-[10px] text-slate-300 font-semibold shrink-0 transition';
+        btnCollapse.title = 'ヘッダーのボタンを折りたたみ式に戻す';
+        btnCollapse.textContent = '▴ 折畳む';
+
+        if (snapAnchor) snapAnchor.marker.parentElement.insertBefore(btnSnap, snapAnchor.marker);
+        if (viewAnchor) viewAnchor.marker.parentElement.insertBefore(btnView, viewAnchor.marker);
+        if (rightGroup) {
+          if (sidebarToggleBtn && sidebarToggleBtn.parentElement === rightGroup) {
+            rightGroup.insertBefore(btnMore, sidebarToggleBtn);
+            rightGroup.insertBefore(btnCollapse, sidebarToggleBtn);
+          } else {
+            rightGroup.appendChild(btnMore);
+            rightGroup.appendChild(btnCollapse);
+          }
+        }
+
+        const popover = document.createElement('div');
+        popover.id = 'hcp-popover';
+        popover.className = 'mbns-aio-hidden fixed z-[95] bg-[#1c1c21]/95 border border-[#4b4b56] rounded-2xl p-2.5 shadow-2xl backdrop-blur-md text-xs';
+        popover.innerHTML = `
+          <div id="hcp-sec-snap" class="mbns-aio-hidden space-y-1.5">
+            <div class="text-[10px] font-bold text-emerald-300 px-0.5">スナップ定規</div>
+            <div id="hcp-slot-snap"></div>
+          </div>
+          <div id="hcp-sec-view" class="mbns-aio-hidden space-y-1.5 max-w-[340px]">
+            <div class="text-[10px] font-bold text-sky-300 px-0.5">表示・ズーム・キャンバス回転</div>
+            <div id="hcp-slot-view"></div>
+          </div>
+          <div id="hcp-sec-more" class="mbns-aio-hidden space-y-2">
+            <div class="text-[10px] font-bold text-slate-300 px-0.5">連携・書き出し・画面</div>
+            <div id="hcp-slot-more" class="hcp-actions-grid"></div>
+            <div class="pt-1.5 border-t border-[#34343c]">
+              <button type="button" id="hcp-btn-expand-all" class="w-full py-1 px-2 rounded-lg bg-[#26262e] hover:bg-[#343440] border border-[#3f3f46] text-[10px] text-slate-300 transition">
+                ↔ ヘッダーを常に全展開表示にする
+              </button>
+            </div>
+          </div>
         `;
-      }
-    }
+        document.body.appendChild(popover);
 
-    let syncQueued = false;
-    function queueSync() {
-      if (syncQueued) return;
-      syncQueued = true;
-      requestAnimationFrame(() => {
-        syncQueued = false;
-        syncTriggerLabels();
-      });
-    }
+        const slotSnap = popover.querySelector('#hcp-slot-snap');
+        const slotView = popover.querySelector('#hcp-slot-view');
+        const slotMore = popover.querySelector('#hcp-slot-more');
+        const secSnap = popover.querySelector('#hcp-sec-snap');
+        const secView = popover.querySelector('#hcp-sec-view');
+        const secMore = popover.querySelector('#hcp-sec-more');
 
-    /* ----- 7. EVENT WIRING ----- */
-    btnSnap.addEventListener('click', (e) => { e.stopPropagation(); openMenu('snap', btnSnap); });
-    btnView.addEventListener('click', (e) => { e.stopPropagation(); openMenu('view', btnView); });
-    btnMore.addEventListener('click', (e) => { e.stopPropagation(); openMenu('more', btnMore); });
+        let activeMenu = null;
+        let alwaysExpanded = false;
+        try {
+          alwaysExpanded = localStorage.getItem(PREF_EXPANDED_KEY) === '1';
+        } catch (_) {}
 
-    popover.querySelector('#hcp-btn-expand-all')?.addEventListener('click', () => applyCompactMode(true));
-    btnCollapse.addEventListener('click', () => applyCompactMode(false));
+        function syncTriggerLabels() {
+          if (alwaysExpanded) return;
 
-    // 定規を選んだらポップオーバーを自動で閉じる
-    if (snapGroup) {
-      snapGroup.addEventListener('click', (e) => {
-        if (e.target && e.target.closest('.snap-btn')) {
-          setTimeout(() => { closeMenu(); queueSync(); }, 0);
+          if (snapGroup) {
+            const activeSnap = snapGroup.querySelector('.snap-btn.active');
+            const snapKey = activeSnap?.dataset?.snap || 'off';
+            const snapText = (activeSnap?.textContent || '定規なし').trim();
+            const isOn = snapKey !== 'off';
+            const isOpen = activeMenu === 'snap';
+            btnSnap.className = isOpen
+              ? 'px-2 py-1 rounded-lg bg-emerald-600 text-white border border-emerald-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
+              : isOn
+                ? 'px-2 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/70 text-emerald-200 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
+                : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-300 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
+            btnSnap.innerHTML = `<span>📐</span><span>${isOn ? snapText : '定規'}</span><span class="text-[9px] opacity-75">▾</span>`;
+          }
+
+          if (viewGroup) {
+            const st = api ? api.getState() : null;
+            const zoomPct = st ? Math.round((st.view.scale || 1) * 100) : (document.getElementById('hud-zoom')?.value || '100');
+            const rotDeg = st
+              ? (() => {
+                  const d = Math.round(((st.view.rotation || 0) * 180) / Math.PI);
+                  return d === -180 ? 180 : (Object.is(d, -0) ? 0 : d);
+                })()
+              : (parseInt(document.getElementById('hud-rot')?.value, 10) || 0);
+            const flipX = !!(st && st.view.flipX);
+            const rotLock = !!(st && st.prefs.rotLock);
+            const penOnly = !!(st && st.prefs.penOnly);
+            const isOpen = activeMenu === 'view';
+            const hasFlag = rotDeg !== 0 || flipX || rotLock || penOnly;
+
+            btnView.className = isOpen
+              ? 'px-2 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
+              : hasFlag
+                ? 'px-2 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-400/60 text-sky-100 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition'
+                : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-200 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
+
+            const parts = [`<span class="font-mono">${zoomPct}%</span>`];
+            if (rotDeg !== 0) parts.push(`<span class="font-mono text-cyan-300">↻${rotDeg}°</span>`);
+            if (flipX) parts.push(`<span class="text-sky-300 text-[10px]">反転</span>`);
+            if (rotLock) parts.push(`<span title="回転ロック中">🔒</span>`);
+            if (penOnly) parts.push(`<span title="ペン専用モードON">🖋</span>`);
+            btnView.innerHTML = `${parts.join('')}<span class="text-[9px] opacity-75">▾</span>`;
+          }
+
+          if (actionBtns.length) {
+            const gdDot = document.getElementById('hdr-gdrive-dot');
+            const gdAlert = document.getElementById('hdr-gdrive-alert');
+            const aiLbl = document.getElementById('hdr-ai-label');
+            const isAiPicking = !!(aiLbl && aiLbl.textContent.includes('選択中'));
+            const hasAlert = !!(gdAlert && !gdAlert.classList.contains('hidden'));
+            const dotCls = gdDot ? gdDot.className : 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+            const isOpen = activeMenu === 'more';
+
+            btnMore.className = isOpen
+              ? 'px-2.5 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
+              : isAiPicking
+                ? 'px-2.5 py-1 rounded-lg bg-violet-600 text-white border border-violet-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition animate-pulse'
+                : hasAlert
+                  ? 'px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/45 border border-amber-400/75 text-amber-100 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
+                  : 'px-2.5 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-slate-100 font-semibold text-[11px] flex items-center gap-1.5 shrink-0 transition';
+
+            btnMore.innerHTML = `
+              <span class="${dotCls}"></span>
+              <span>${isAiPicking ? '✨ コマ選択中' : '連携・出力'}</span>
+              ${hasAlert ? '<span class="px-1 rounded-full bg-amber-500 text-slate-950 font-bold text-[9px] leading-tight animate-pulse">!</span>' : ''}
+              <span class="text-[9px] opacity-75">▾</span>
+            `;
+          }
         }
-      });
-    }
 
-    // 連携・出力のボタンを押したら（モーダルや全画面へ遷移するため）ポップオーバーを閉じる
-    actionBtns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        setTimeout(() => { closeMenu(); queueSync(); }, 0);
-      });
-    });
+        function closeMenu() {
+          activeMenu = null;
+          popover.classList.add('mbns-aio-hidden');
+          secSnap.classList.add('mbns-aio-hidden');
+          secView.classList.add('mbns-aio-hidden');
+          secMore.classList.add('mbns-aio-hidden');
+          syncTriggerLabels();
+        }
 
-    // ポップオーバー外クリックで閉じる
-    document.addEventListener('pointerdown', (e) => {
-      if (!activeMenu) return;
-      const t = e.target;
-      if (popover.contains(t) || btnSnap.contains(t) || btnView.contains(t) || btnMore.contains(t)) return;
-      closeMenu();
-    }, true);
+        function openMenu(name, triggerEl) {
+          if (alwaysExpanded) return;
+          if (activeMenu === name) {
+            closeMenu();
+            return;
+          }
+          activeMenu = name;
+          secSnap.classList.toggle('mbns-aio-hidden', name !== 'snap');
+          secView.classList.toggle('mbns-aio-hidden', name !== 'view');
+          secMore.classList.toggle('mbns-aio-hidden', name !== 'more');
 
-    // Escキーで開いているポップオーバーを閉じる
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && activeMenu) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        closeMenu();
+          popover.classList.remove('mbns-aio-hidden');
+          popover.style.visibility = 'hidden';
+          popover.style.top = '0px';
+          popover.style.left = '0px';
+
+          const rect = triggerEl.getBoundingClientRect();
+          const popW = popover.offsetWidth;
+          const popH = popover.offsetHeight;
+          const margin = 8;
+          let left = rect.left;
+          if (left + popW > window.innerWidth - margin) {
+            left = window.innerWidth - popW - margin;
+          }
+          left = Math.max(margin, left);
+
+          let top = rect.bottom + 6;
+          if (top + popH > window.innerHeight - margin) {
+            top = Math.max(margin, window.innerHeight - popH - margin);
+          }
+
+          popover.style.left = `${Math.round(left)}px`;
+          popover.style.top = `${Math.round(top)}px`;
+          popover.style.visibility = 'visible';
+          syncTriggerLabels();
+        }
+
+        function applyCompactMode(expanded) {
+          alwaysExpanded = !!expanded;
+          try { localStorage.setItem(PREF_EXPANDED_KEY, alwaysExpanded ? '1' : '0'); } catch (_) {}
+          closeMenu();
+
+          if (alwaysExpanded) {
+            if (snapAnchor) {
+              snapGroup.classList.remove('hcp-snap-in-pop');
+              snapAnchor.marker.parentElement.insertBefore(snapGroup, snapAnchor.marker.nextSibling);
+            }
+            if (viewAnchor) {
+              viewGroup.classList.remove('hcp-view-in-pop');
+              if (rotSubGroup) rotSubGroup.classList.remove('hcp-rot-in-pop');
+              viewAnchor.marker.parentElement.insertBefore(viewGroup, viewAnchor.marker.nextSibling);
+            }
+            actionAnchors.forEach(a => {
+              a.marker.parentElement.insertBefore(a.el, a.marker.nextSibling);
+            });
+
+            btnSnap.classList.add('mbns-aio-hidden');
+            btnView.classList.add('mbns-aio-hidden');
+            btnMore.classList.add('mbns-aio-hidden');
+            btnCollapse.classList.remove('mbns-aio-hidden');
+          } else {
+            if (snapGroup) {
+              snapGroup.classList.add('hcp-snap-in-pop');
+              slotSnap.appendChild(snapGroup);
+              btnSnap.classList.remove('mbns-aio-hidden');
+            } else {
+              btnSnap.classList.add('mbns-aio-hidden');
+            }
+
+            if (viewGroup) {
+              viewGroup.classList.add('hcp-view-in-pop');
+              if (rotSubGroup) rotSubGroup.classList.add('hcp-rot-in-pop');
+              slotView.appendChild(viewGroup);
+              btnView.classList.remove('mbns-aio-hidden');
+            } else {
+              btnView.classList.add('mbns-aio-hidden');
+            }
+
+            if (actionBtns.length) {
+              actionBtns.forEach(btn => slotMore.appendChild(btn));
+              btnMore.classList.remove('mbns-aio-hidden');
+            } else {
+              btnMore.classList.add('mbns-aio-hidden');
+            }
+
+            btnCollapse.classList.add('mbns-aio-hidden');
+            syncTriggerLabels();
+          }
+        }
+
+        let syncQueued = false;
+        const queueSync = () => {
+          if (syncQueued) return;
+          syncQueued = true;
+          requestAnimationFrame(() => {
+            syncQueued = false;
+            syncTriggerLabels();
+          });
+        };
+
+        btnSnap.addEventListener('click', (e) => { e.stopPropagation(); openMenu('snap', btnSnap); });
+        btnView.addEventListener('click', (e) => { e.stopPropagation(); openMenu('view', btnView); });
+        btnMore.addEventListener('click', (e) => { e.stopPropagation(); openMenu('more', btnMore); });
+
+        popover.querySelector('#hcp-btn-expand-all')?.addEventListener('click', () => applyCompactMode(true));
+        btnCollapse.addEventListener('click', () => applyCompactMode(false));
+
+        if (snapGroup) {
+          snapGroup.addEventListener('click', (e) => {
+            if (e.target && e.target.closest('.snap-btn')) {
+              setTimeout(() => { closeMenu(); queueSync(); }, 0);
+            }
+          });
+        }
+        actionBtns.forEach(btn => {
+          btn.addEventListener('click', () => {
+            setTimeout(() => { closeMenu(); queueSync(); }, 0);
+          });
+        });
+
+        document.addEventListener('pointerdown', (e) => {
+          if (!activeMenu) return;
+          const t = e.target;
+          if (popover.contains(t) || btnSnap.contains(t) || btnView.contains(t) || btnMore.contains(t)) return;
+          closeMenu();
+        }, true);
+
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && activeMenu) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeMenu();
+          }
+        }, true);
+
+        window.addEventListener('resize', () => {
+          if (activeMenu) closeMenu();
+        });
+
+        const observeTargets = [
+          document.getElementById('hud-page-badge'),
+          document.getElementById('btn-rot-lock'),
+          document.getElementById('btn-pen-only'),
+          document.getElementById('hdr-gdrive-dot'),
+          document.getElementById('hdr-gdrive-alert'),
+          document.getElementById('hdr-ai-label'),
+          snapGroup
+        ].filter(Boolean);
+
+        const statusObs = new MutationObserver(queueSync);
+        observeTargets.forEach(el => {
+          statusObs.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
+        });
+
+        window.addEventListener('wheel', queueSync, { passive: true });
+        window.addEventListener('pointerup', queueSync, { passive: true });
+        window.addEventListener('keyup', queueSync, { passive: true });
+        window.addEventListener('load', () => setTimeout(syncTriggerLabels, 120));
+
+        applyCompactMode(alwaysExpanded);
       }
-    }, true);
-
-    // 画面リサイズ時は位置ズレ防止のため閉じる
-    window.addEventListener('resize', () => {
-      if (activeMenu) closeMenu();
-    });
-
-    // 各種状態変化を軽量に追従（ホイールズーム・回転・Drive接続状態・AI選択中など）
-    const observeTargets = [
-      document.getElementById('hud-page-badge'),
-      document.getElementById('btn-rot-lock'),
-      document.getElementById('btn-pen-only'),
-      document.getElementById('hdr-gdrive-dot'),
-      document.getElementById('hdr-gdrive-alert'),
-      document.getElementById('hdr-ai-label'),
-      snapGroup
-    ].filter(Boolean);
-
-    const statusObs = new MutationObserver(queueSync);
-    observeTargets.forEach(el => {
-      statusObs.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
-    });
-
-    window.addEventListener('wheel', queueSync, { passive: true });
-    window.addEventListener('pointerup', queueSync, { passive: true });
-    window.addEventListener('keyup', queueSync, { passive: true });
-
-    // 初期適用
-    applyCompactMode(alwaysExpanded);
+    } catch (err) {
+      console.error('[All-in-One Header Module Error]', err);
+    }
   })();
   </script>
 
