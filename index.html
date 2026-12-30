@@ -14665,9 +14665,74 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     async function dbGetAllProjects() { const db = await openDB(); return new Promise((resolve, reject) => { const tx = db.transaction(STORE_NAME, 'readonly'); const req = tx.objectStore(STORE_NAME).getAll(); req.onsuccess = () => resolve((req.result || []).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))); req.onerror = () => reject(req.error); }); }
     async function dbDeleteProject(id) { const db = await openDB(); return new Promise((resolve, reject) => { const tx = db.transaction(STORE_NAME, 'readwrite'); tx.objectStore(STORE_NAME).delete(id); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); }); }
 
-    function serializeProject(proj = state.project) {
+
+
+
+
+ function serializeProject(proj = state.project) {
       const defs = getLayerDefs(proj);
       const drawables = defs.filter(l => isDrawableLayerDef(l));
+      const preset = getPreset(proj);
+      const sizeKey = `${preset.canvasW}x${preset.canvasH}`;
+
+      const hasPixels = (c) => {
+        if (!c || !c.width || !c.height) return false;
+        const data = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+        const u32 = new Uint32Array(data.buffer);
+        for (let i = 0; i < u32.length; i++) {
+          if (u32[i] !== 0) return true;
+        }
+        return false;
+      };
+
+      const pagesOut = proj.pages.map(pg => {
+        const cache = pg._pngCache;
+        const canReuseCache = !!(cache && !pg._pngDirty && cache.sizeKey === sizeKey);
+        const layerData = {};
+
+        for (const l of drawables) {
+          if (canReuseCache && Object.prototype.hasOwnProperty.call(cache.layerData, l.id)) {
+            layerData[l.id] = cache.layerData[l.id];
+          } else {
+            const c = pg.canvases && pg.canvases[l.id];
+            layerData[l.id] = hasPixels(c) ? c.toDataURL('image/png') : '';
+          }
+        }
+
+        let panelMaskData = '';
+        if (pg.panelMask) {
+          if (canReuseCache && typeof cache.panelMask === 'string') {
+            panelMaskData = cache.panelMask;
+          } else {
+            panelMaskData = hasPixels(pg.panelMask) ? pg.panelMask.toDataURL('image/png') : '';
+          }
+        }
+
+        pg._pngCache = { layerData, panelMask: panelMaskData, sizeKey };
+        pg._pngDirty = false;
+
+        return {
+          id: pg.id, memo: pg.memo || '',
+          pen: layerData.pen || '', draft: layerData.draft || '', tone: layerData.tone || '',
+          layerData,
+          panelMask: panelMaskData,
+          panels: pg.panels,
+          panelSplits: Array.isArray(pg.panelSplits) ? pg.panelSplits : null,
+          bubbles: pg.bubbles
+        };
+      });
+
+      const firstPage = proj.pages[0] || null;
+      if (!firstPage) {
+        proj.thumbnail = '';
+        proj._thumbPageId = '';
+        proj._thumbDirty = false;
+      } else if (proj._thumbDirty || !proj.thumbnail || proj._thumbPageId !== firstPage.id) {
+        proj.thumbnail = renderPageThumbnailDataURL(firstPage, 180);
+        proj._thumbPageId = firstPage.id;
+        proj._thumbDirty = false;
+      }
+
       return {
         id: proj.id, title: proj.title, series: proj.series || '', episode: proj.episode || '',
         preset: proj.preset || 'dojin_b5',
@@ -14682,20 +14747,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         layerDefs: defs.map(l => ({ ...l })),
         guideSettings: { ...(state.guides || {}) },
         updatedAt: proj.updatedAt || Date.now(),
-        thumbnail: proj.pages[0] ? renderPageThumbnailDataURL(proj.pages[0], 180) : '',
-        pages: proj.pages.map(pg => {
-          const layerData = {};
-          drawables.forEach(l => { layerData[l.id] = ensurePageLayerCanvas(pg, l.id).toDataURL('image/png'); });
-          return {
-            id: pg.id, memo: pg.memo || '',
-            pen: layerData.pen || '', draft: layerData.draft || '', tone: layerData.tone || '',
-            layerData,
-            panelMask: pg.panelMask ? pg.panelMask.toDataURL('image/png') : '',
-            panels: pg.panels,
-            panelSplits: Array.isArray(pg.panelSplits) ? pg.panelSplits : null,
-            bubbles: pg.bubbles
-          };
-        })
+        thumbnail: proj.thumbnail || '',
+        pages: pagesOut
       };
     }
 
@@ -14713,6 +14766,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     async function deserializeProject(raw) {
       const customSpec = raw.customSpec ? { ...raw.customSpec } : null;
       const preset = customSpec ? buildCustomPresetFromSpec(customSpec) : (PRESETS[raw.preset] || PRESETS.dojin_b5);
+      const sizeKey = `${preset.canvasW}x${preset.canvasH}`;
       const rawDefs = (Array.isArray(raw.layerDefs) && raw.layerDefs.length)
         ? raw.layerDefs.map(l => ({ ...l }))
         : DEFAULT_LAYER_DEFS.map(l => ({ ...l }));
@@ -14721,10 +14775,14 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const pages = [];
       for (const rp of (raw.pages || [])) {
         const canvases = {};
+        const initLayerData = {};
         for (const l of drawables) {
-          canvases[l.id] = await loadDataURLToCanvas((rp.layerData && rp.layerData[l.id]) || rp[l.id] || '', preset.canvasW, preset.canvasH);
+          const url = (rp.layerData && rp.layerData[l.id]) || rp[l.id] || '';
+          initLayerData[l.id] = url;
+          canvases[l.id] = await loadDataURLToCanvas(url, preset.canvasW, preset.canvasH);
         }
-        const panelMask = rp.panelMask ? await loadDataURLToCanvas(rp.panelMask, preset.canvasW, preset.canvasH) : null;
+        const panelMaskUrl = rp.panelMask || '';
+        const panelMask = panelMaskUrl ? await loadDataURLToCanvas(panelMaskUrl, preset.canvasW, preset.canvasH) : null;
         pages.push({
           id: rp.id || uid('pg'),
           memo: rp.memo || '',
@@ -14732,7 +14790,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           panelMask,
           panels: Array.isArray(rp.panels) ? rp.panels : [],
           panelSplits: Array.isArray(rp.panelSplits) ? rp.panelSplits : ((Array.isArray(rp.panels) && rp.panels.length <= 1) ? [] : null),
-          bubbles: Array.isArray(rp.bubbles) ? rp.bubbles : []
+          bubbles: Array.isArray(rp.bubbles) ? rp.bubbles : [],
+          _pngCache: { layerData: initLayerData, panelMask: panelMaskUrl, sizeKey },
+          _pngDirty: false
         });
       }
       if (!pages.length) pages.push(createEmptyPage(preset, layerDefs));
@@ -14749,41 +14809,81 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         localModifiedAfterSync: !!raw.localModifiedAfterSync,
         script: raw.script || '', placedScriptLines: raw.placedScriptLines || [],
         layerDefs, guideSettings: raw.guideSettings ? { ...raw.guideSettings } : null,
-        updatedAt: raw.updatedAt || Date.now(), thumbnail: raw.thumbnail || '', pages
+        updatedAt: raw.updatedAt || Date.now(), thumbnail: raw.thumbnail || '',
+        
+
+_thumbPageId: pages[0] ? pages[0].id : '',
+        _thumbDirty: !raw.thumbnail,
+        pages
       };
     }
 
     let saveTimer = null, thumbTimer = null;
     const pendingDirtyPages = new Set();
 
-    function scheduleAutoSave() {
+    function markPagesDirty(pageIndices = null) {
+      if (!state.project) return;
+      const pages = state.project.pages || [];
+      let indices;
+      if (Array.isArray(pageIndices)) {
+        indices = pageIndices;
+      } else {
+        const set = new Set(getActiveLayout().slots.map(s => s.pageIdx));
+        set.add(state.currentPageIdx);
+        indices = Array.from(set);
+      }
+      for (const idx of indices) {
+        const pg = pages[idx];
+        if (pg) pg._pngDirty = true;
+        if (idx === 0) state.project._thumbDirty = true;
+      }
+    }
+
+    function isDrawingBusy() {
+      const hasPointers = (typeof activePointers !== 'undefined' && activePointers && activePointers.size > 0);
+      return !!(activeStroke || panelMaskStroke || layerMoveState || gradientDragState || hasPointers);
+    }
+
+    function scheduleAutoSave(skipDirtyMark = false) {
       if (state.project) {
+        if (!skipDirtyMark) markPagesDirty(null);
         state.project.updatedAt = Date.now();
         state.project.localModifiedAfterSync = true;
         updateDriveUI();
       }
       $('#hdr-save-status').textContent = '保存中...';
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(async () => {
+      const runSave = async () => {
         if (!state.project) return;
-        if (activeStroke || panelMaskStroke || layerMoveState || gradientDragState) { scheduleAutoSave(); return; }
+        if (isDrawingBusy()) {
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(runSave, 1000);
+          return;
+        }
         try {
           await dbPutProject(serializeProject(state.project));
           $('#hdr-save-status').textContent = '保存済';
           if (gdriveState.connected && gdriveState.autoSync) scheduleDriveAutoSync();
+        } catch (_) {
+          $('#hdr-save-status').textContent = '保存エラー';
         }
-        catch (_) { $('#hdr-save-status').textContent = '保存エラー'; }
-      }, 1400);
+      };
+      saveTimer = setTimeout(runSave, 1600);
     }
 
     function scheduleSaveAndThumbs(dirtyPageIndices = null) {
-      scheduleAutoSave();
+      markPagesDirty(dirtyPageIndices);
+      scheduleAutoSave(true);
       if ($('#tab-pages').classList.contains('hidden')) return;
-      if (Array.isArray(dirtyPageIndices) && dirtyPageIndices.length) dirtyPageIndices.forEach(idx => pendingDirtyPages.add(idx));
-      else getActiveLayout().slots.forEach(s => pendingDirtyPages.add(s.pageIdx));
+      if (Array.isArray(dirtyPageIndices)) {
+        dirtyPageIndices.forEach(idx => pendingDirtyPages.add(idx));
+      } else {
+        getActiveLayout().slots.forEach(s => pendingDirtyPages.add(s.pageIdx));
+      }
+      if (pendingDirtyPages.size === 0) return;
       clearTimeout(thumbTimer);
       thumbTimer = setTimeout(() => {
-        if (!state.project || activeStroke || panelMaskStroke || layerMoveState || gradientDragState) return;
+        if (!state.project || isDrawingBusy()) return;
         const indices = Array.from(pendingDirtyPages); pendingDirtyPages.clear();
         let patchedAll = true;
         for (const idx of indices) {
