@@ -16046,6 +16046,69 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       }
     }
 
+    const GDRIVE_STORAGE_TOKEN     = 'mbns_gdrive_token_cache_v1';
+    const GDRIVE_STORAGE_HINT      = 'mbns_gdrive_login_hint';
+    const GDRIVE_STORAGE_CONSENTED = 'mbns_gdrive_consented';
+
+    function saveCachedDriveToken(token, expiresAt, email = '') {
+      try {
+        localStorage.setItem(GDRIVE_STORAGE_TOKEN, JSON.stringify({ token, expiresAt }));
+        if (email) localStorage.setItem(GDRIVE_STORAGE_HINT, email);
+        localStorage.setItem(GDRIVE_STORAGE_CONSENTED, '1');
+      } catch (_) {}
+    }
+
+    function loadCachedDriveToken() {
+      try {
+        const raw = localStorage.getItem(GDRIVE_STORAGE_TOKEN);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.token || !parsed.expiresAt) return null;
+        if (Date.now() > parsed.expiresAt - 15000) {
+          localStorage.removeItem(GDRIVE_STORAGE_TOKEN);
+          return null;
+        }
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function clearCachedDriveToken(clearAccountHint = false) {
+      try {
+        localStorage.removeItem(GDRIVE_STORAGE_TOKEN);
+        if (clearAccountHint) {
+          localStorage.removeItem(GDRIVE_STORAGE_HINT);
+          localStorage.removeItem(GDRIVE_STORAGE_CONSENTED);
+        }
+      } catch (_) {}
+    }
+
+    function hideDriveReconnectBanner() {
+      const el = document.getElementById('drive-reconnect-banner');
+      if (el) el.classList.add('hidden');
+    }
+
+    function showDriveReconnectBanner() {
+      const container = document.getElementById('stage-container');
+      if (!container) return;
+      let el = document.getElementById('drive-reconnect-banner');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'drive-reconnect-banner';
+        el.className = 'absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-2 rounded-xl bg-[#1e2433]/95 border border-sky-400/75 text-xs text-slate-100 shadow-2xl backdrop-blur-md';
+        el.innerHTML = `
+          <span class="text-sky-300 font-semibold">🔄 Googleドライブの認証期限（約60分）が切れました</span>
+          <button type="button" id="gd-reconn-now" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px] transition">1タップ再接続</button>
+          <button type="button" id="gd-reconn-close" class="px-1.5 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#3a3a44] text-slate-300 text-[11px]">✕</button>
+        `;
+        container.appendChild(el);
+        el.querySelector('#gd-reconn-now').onclick = () => connectGoogleDriveOAuth({ syncAfter: true });
+        el.querySelector('#gd-reconn-close').onclick = hideDriveReconnectBanner;
+      }
+      el.classList.remove('hidden');
+    }
+
     function initDrivePrefs() {
       try {
         gdriveState.clientId = localStorage.getItem(GDRIVE_STORAGE_CLIENT_ID) || '';
@@ -16062,7 +16125,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const isRestricted = !rawOrigin || rawOrigin === 'null' || window.location.protocol === 'file:';
       if (originDisp) originDisp.textContent = isRestricted ? window.location.href : rawOrigin;
       if (originWarn) originWarn.classList.toggle('hidden', !isRestricted);
-      updateDriveUI();
+
+      const cached = loadCachedDriveToken();
+      if (cached) {
+        const remainSec = Math.max(60, Math.floor((cached.expiresAt - Date.now()) / 1000));
+        completeDriveConnection(cached.token, remainSec, { silent: true, exactExpiresAt: cached.expiresAt });
+      } else {
+        updateDriveUI();
+      }
     }
 
     function updateDriveUI() {
@@ -16172,8 +16242,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (gdriveState.expiresAt && Date.now() > gdriveState.expiresAt) {
         gdriveState.connected = false;
         gdriveState.accessToken = null;
+        clearCachedDriveToken(false);
         updateDriveUI();
-        throw new Error('アクセストークンの有効期限が切れました。再接続してください');
+        showDriveReconnectBanner();
+        throw new Error('認証の有効期限が切れました。「1タップ再接続」を押してください');
       }
       const headers = new Headers(options.headers || {});
       headers.set('Authorization', `Bearer ${gdriveState.accessToken}`);
@@ -16181,8 +16253,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (res.status === 401) {
         gdriveState.connected = false;
         gdriveState.accessToken = null;
+        clearCachedDriveToken(false);
         updateDriveUI();
-        throw new Error('認証が切れました。Googleドライブに再接続してください');
+        showDriveReconnectBanner();
+        throw new Error('認証が切れました。「1タップ再接続」を押してください');
       }
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
@@ -16193,33 +16267,39 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       return res;
     }
 
-    async function completeDriveConnection(accessToken, expiresInSec = 3500) {
+    async function completeDriveConnection(accessToken, expiresInSec = 3500, { silent = false, exactExpiresAt = null } = {}) {
       gdriveState.accessToken = accessToken;
-      gdriveState.expiresAt = Date.now() + Math.max(60, (Number(expiresInSec) || 3500) - 60) * 1000;
+      gdriveState.expiresAt = exactExpiresAt || (Date.now() + Math.max(60, (Number(expiresInSec) || 3500) - 60) * 1000);
       gdriveState.connected = true;
       gdriveState.syncing = true;
+      hideDriveReconnectBanner();
       updateDriveUI();
       try {
         const aboutRes = await driveFetch('https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)');
         const about = await aboutRes.json();
         gdriveState.user = about.user || { displayName: 'Googleユーザー' };
+        saveCachedDriveToken(accessToken, gdriveState.expiresAt, gdriveState.user.emailAddress || '');
         await ensureDriveAppFolder();
         await refreshDriveFilesList({ silent: true });
-        showToast(`Googleドライブに接続しました（${gdriveState.user.emailAddress || gdriveState.user.displayName}）`);
-        await checkDriveNewerVersion({ silent: false, force: true });
+        if (!silent) showToast(`Googleドライブに接続しました（${gdriveState.user.emailAddress || gdriveState.user.displayName}）`);
+        await checkDriveNewerVersion({ silent, force: true });
       } catch (err) {
         gdriveState.connected = false;
         gdriveState.accessToken = null;
         gdriveState.user = null;
-        showToast(err.message || 'Googleドライブ接続の確認に失敗しました', 3000);
+        clearCachedDriveToken(false);
+        if (!silent) showToast(err.message || 'Googleドライブ接続の確認に失敗しました', 3000);
       } finally {
         gdriveState.syncing = false;
         updateDriveUI();
       }
     }
 
-    async function connectGoogleDriveOAuth() {
-      const cid = ($('#gd-client-id')?.value || '').trim();
+    async function connectGoogleDriveOAuth(opts) {
+      const forceConsent = !!(opts && typeof opts === 'object' && opts.forceConsent === true);
+      const syncAfter = !!(opts && typeof opts === 'object' && opts.syncAfter === true);
+
+      const cid = ($('#gd-client-id')?.value || gdriveState.clientId || '').trim();
       if (!cid) {
         showToast('Google OAuth クライアントIDを入力してください', 2400);
         $('#gd-client-id')?.focus();
@@ -16235,20 +16315,37 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
       try {
         await loadGoogleIdentityScript();
-        gdriveState.tokenClient = window.google.accounts.oauth2.initTokenClient({
-          client_id: cid,
-          scope: GDRIVE_SCOPE,
-          callback: (resp) => {
-            if (resp && resp.error) {
-              showToast(`Google認証エラー: ${resp.error}`, 3000);
-              return;
+        const savedHint = (() => { try { return localStorage.getItem(GDRIVE_STORAGE_HINT) || ''; } catch (_) { return ''; } })();
+        const hasConsented = (() => { try { return localStorage.getItem(GDRIVE_STORAGE_CONSENTED) === '1'; } catch (_) { return false; } })();
+
+        const runAuth = (promptMode) => {
+          const cfg = {
+            client_id: cid,
+            scope: GDRIVE_SCOPE,
+            callback: async (resp) => {
+              if (resp && resp.error) {
+                if (promptMode === '' && (resp.error === 'consent_required' || resp.error === 'interaction_required' || resp.error === 'login_required')) {
+                  runAuth('consent');
+                  return;
+                }
+                showToast(`Google認証エラー: ${resp.error}`, 3000);
+                return;
+              }
+              if (resp && resp.access_token) {
+                try { localStorage.setItem(GDRIVE_STORAGE_CONSENTED, '1'); } catch (_) {}
+                await completeDriveConnection(resp.access_token, resp.expires_in);
+                if (syncAfter && state.project && state.project.localModifiedAfterSync) {
+                  await saveCurrentProjectToDrive({ silent: false });
+                }
+              }
             }
-            if (resp && resp.access_token) {
-              completeDriveConnection(resp.access_token, resp.expires_in);
-            }
-          }
-        });
-        gdriveState.tokenClient.requestAccessToken({ prompt: gdriveState.accessToken ? '' : 'consent' });
+          };
+          if (savedHint) cfg.hint = savedHint;
+          gdriveState.tokenClient = window.google.accounts.oauth2.initTokenClient(cfg);
+          gdriveState.tokenClient.requestAccessToken({ prompt: promptMode });
+        };
+
+        runAuth((forceConsent || !hasConsented) ? 'consent' : '');
       } catch (err) {
         showToast(err.message || 'Google認証の起動に失敗しました', 3000);
       }
@@ -16256,6 +16353,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
     function disconnectGoogleDrive() {
       clearTimeout(driveAutoSyncTimer);
+      clearCachedDriveToken(true);
+      hideDriveReconnectBanner();
       if (gdriveState.accessToken && window.google?.accounts?.oauth2?.revoke) {
         try { window.google.accounts.oauth2.revoke(gdriveState.accessToken, () => {}); } catch (_) {}
       }
