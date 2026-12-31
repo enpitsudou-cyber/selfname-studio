@@ -1881,7 +1881,7 @@
         showHorizon: true
       },
       view: { x: 0, y: 0, scale: 0.45, rotation: 0, flipX: false },
-      prefs: { rotLock: false, penOnly: false, stabilizer: 3 },
+      prefs: { rotLock: false, penOnly: false, stabilizer: 0 },
       ui: {
         toolboxCols: 1,
         toolboxEditMode: false,
@@ -2512,6 +2512,7 @@
 
     function restoreSnapshot(snap) {
       if (!snap || !state.project) return;
+      clearStrokeRenderCache();
       for (const s of snap.snapSlots) {
         const pg = state.project.pages[s.pageIdx];
         if (!pg) continue;
@@ -2554,6 +2555,7 @@
 
     function pushUndo(label = '') {
       if (!state.project) return;
+      clearStrokeRenderCache();
       const layout = getActiveLayout();
       const defs = getDrawableLayerDefs();
       const snapSlots = layout.slots.map(slot => {
@@ -2725,7 +2727,21 @@
 
  
 
-   function buildStrokeRenderCache(targetLayerId) {
+    let _strokeBelowScratch = null;
+    let _strokeAboveScratch = null;
+    let _strokeCacheEpoch = 0;
+    function getStrokeCacheCanvas(isBelow, w, h) {
+      let c = isBelow ? _strokeBelowScratch : _strokeAboveScratch;
+      if (!c) {
+        c = createLayerCanvas(w, h);
+        if (isBelow) _strokeBelowScratch = c; else _strokeAboveScratch = c;
+      } else if (c.width !== w || c.height !== h) {
+        c.width = w; c.height = h;
+      }
+      return c;
+    }
+
+    function buildStrokeRenderCache(targetLayerId) {
       if (!state.project || !targetLayerId) return null;
       const defsBottomUp = [...getLayerDefs()].reverse();
       const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
@@ -2739,6 +2755,22 @@
       const layout = getActiveLayout();
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
       const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
+
+      const cacheKey = [
+        _strokeCacheEpoch,
+        state.project.id || '',
+        targetLayerId, spreadW, spreadH, Math.round(state.view.scale * 20),
+        layout.slots.map(s => {
+          const pg = state.project.pages[s.pageIdx];
+          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.text}`).join(',')}`;
+        }).join('|'),
+        defsBottomUp.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join('|'),
+        state.layers.paper.visible?1:0, state.layers.panels.visible?1:0,
+        state.layers.bubbles.visible?1:0, state.layers.guides.visible?1:0,
+        JSON.stringify(state.guides || {})
+      ].join('##');
+
+      if (strokeRenderCache && strokeRenderCache.key === cacheKey) return strokeRenderCache;
 
       const drawCacheLayer = (tCtx, lyr) => {
         if (isPanelsDef(lyr)) {
@@ -2758,8 +2790,9 @@
         }
       };
 
-      const belowCanvas = createLayerCanvas(spreadW, spreadH);
+      const belowCanvas = getStrokeCacheCanvas(true, spreadW, spreadH);
       const bCtx = belowCanvas.getContext('2d');
+      bCtx.clearRect(0, 0, spreadW, spreadH);
       for (const slot of layout.slots) {
         bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
         bCtx.fillRect(slot.offsetX, 0, slot.w, slot.h);
@@ -2769,8 +2802,9 @@
         compositeDrawingLayers(bCtx, belowDefs, spreadW, spreadH, drawCacheLayer);
       }
 
-      const aboveCanvas = createLayerCanvas(spreadW, spreadH);
+      const aboveCanvas = getStrokeCacheCanvas(false, spreadW, spreadH);
       const aCtx = aboveCanvas.getContext('2d');
+      aCtx.clearRect(0, 0, spreadW, spreadH);
       const aboveDefs = defsBottomUp.slice(idx + 1);
       if (aboveDefs.length) {
         compositeDrawingLayers(aCtx, aboveDefs, spreadW, spreadH, drawCacheLayer);
@@ -2800,10 +2834,10 @@
         aCtx.fillRect(foldX - 24, 0, 48, layout.totalH);
       }
 
-      return { layerId: targetLayerId, belowCanvas, aboveCanvas };
+      return { key: cacheKey, layerId: targetLayerId, belowCanvas, aboveCanvas };
     }
 
-    function clearStrokeRenderCache() { strokeRenderCache = null; }
+    function clearStrokeRenderCache() { strokeRenderCache = null; _strokeCacheEpoch++; }
 
     function getActiveBrushDisplayDiameter() {
       const t = state.activeTool;
@@ -2822,14 +2856,17 @@
 
    
 
-let _hoverCursorEl = null;
+    let _hoverCursorEl = null;
+    let _hcLastShown = false;
+    let _hcLastSize = -1;
+    let _hcLastColor = '';
     function getHoverCursorEl() {
       if (_hoverCursorEl) return _hoverCursorEl;
       const container = $('#stage-container');
       if (!container) return null;
       const el = document.createElement('div');
       el.id = 'hover-brush-cursor';
-      el.style.cssText = 'position:absolute;top:0;left:0;box-sizing:border-box;border-radius:9999px;pointer-events:none;display:none;z-index:15;will-change:transform;';
+      el.style.cssText = 'position:absolute;top:0;left:0;box-sizing:border-box;border-radius:9999px;pointer-events:none;display:none;z-index:15;will-change:transform;box-shadow:0 0 0 1px rgba(255,255,255,0.9),inset 0 0 0 1px rgba(255,255,255,0.85);';
       container.appendChild(el);
       _hoverCursorEl = el;
       return el;
@@ -2839,16 +2876,16 @@ let _hoverCursorEl = null;
       const el = getHoverCursorEl();
       if (!el) return;
       if (!hoverCursor.visible) {
-        if (el.style.display !== 'none') el.style.display = 'none';
+        if (_hcLastShown) { el.style.display = 'none'; _hcLastShown = false; }
         return;
       }
       const diam = getActiveBrushDisplayDiameter();
       if (diam <= 0) {
-        if (el.style.display !== 'none') el.style.display = 'none';
+        if (_hcLastShown) { el.style.display = 'none'; _hcLastShown = false; }
         return;
       }
       const r = Math.max(2, (diam * state.view.scale) * 0.5);
-      const size = r * 2;
+      const size = Math.round(r * 2 * 10) / 10;
       const isPanelMask = state.activeTool === 'panel' && state.tools.panel.mode === 'mask';
       const isSelectBrush = state.activeTool === 'select' && (state.tools.select.shape === 'pen' || state.tools.select.shape === 'erase');
       const ringColor = isPanelMask
@@ -2857,12 +2894,17 @@ let _hoverCursorEl = null;
           ? (state.tools.select.shape === 'erase' ? 'rgba(244, 63, 94, 0.95)' : 'rgba(56, 189, 248, 0.95)')
           : state.activeTool === 'eraser' ? 'rgba(244, 63, 94, 0.9)' : 'rgba(15, 23, 42, 0.85)';
 
-      el.style.display = 'block';
-      el.style.width = `${size}px`;
-      el.style.height = `${size}px`;
-      el.style.border = `1.5px solid ${ringColor}`;
-      el.style.boxShadow = '0 0 0 1px rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.85)';
-      el.style.transform = `translate3d(${hoverCursor.sx - r}px, ${hoverCursor.sy - r}px, 0)`;
+      if (!_hcLastShown) { el.style.display = 'block'; _hcLastShown = true; }
+      if (_hcLastSize !== size) {
+        el.style.width = `${size}px`;
+        el.style.height = `${size}px`;
+        _hcLastSize = size;
+      }
+      if (_hcLastColor !== ringColor) {
+        el.style.border = `1.5px solid ${ringColor}`;
+        _hcLastColor = ringColor;
+      }
+      el.style.transform = `translate3d(${(hoverCursor.sx - r).toFixed(1)}px, ${(hoverCursor.sy - r).toFixed(1)}px, 0)`;
     }
 
     function drawHoverCursor() {
@@ -2880,16 +2922,41 @@ let _hoverCursorEl = null;
       });
     }
 
+    let _cachedStageRect = null;
+    let _stageRectDirty = true;
+    function invalidateStageRect() { _stageRectDirty = true; }
+    function getStageRect(forceRefresh = false) {
+      if (forceRefresh || _stageRectDirty || !_cachedStageRect || _cachedStageRect.width <= 0) {
+        _cachedStageRect = stageCanvas.getBoundingClientRect();
+        _stageRectDirty = false;
+      }
+      return _cachedStageRect;
+    }
+
     function resizeStageCanvas() {
       const container = $('#stage-container');
       if (!container) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cw = Math.max(1, container.clientWidth);
       const ch = Math.max(1, container.clientHeight);
-      stageCanvas.width = Math.round(cw * dpr);
-      stageCanvas.height = Math.round(ch * dpr);
-      stageCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (state.project) requestRender();
+      const targetW = Math.round(cw * dpr);
+      const targetH = Math.round(ch * dpr);
+      invalidateStageRect();
+      if (stageCanvas.width !== targetW || stageCanvas.height !== targetH || stageCanvas._lastDpr !== dpr) {
+        const prevW = stageCanvas._lastCw || 0;
+        const prevH = stageCanvas._lastCh || 0;
+        stageCanvas.width = targetW;
+        stageCanvas.height = targetH;
+        stageCanvas._lastDpr = dpr;
+        stageCanvas._lastCw = cw;
+        stageCanvas._lastCh = ch;
+        stageCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (state.project && prevW > 0 && prevH > 0 && (prevW !== cw || prevH !== ch)) {
+          state.view.x += (cw - prevW) * 0.5;
+          state.view.y += (ch - prevH) * 0.5;
+        }
+        if (state.project) requestRender();
+      }
     }
 
     function fitViewToStage() {
@@ -3926,7 +3993,18 @@ let _hoverCursorEl = null;
     function renderStage() {
       if (!state.project) return;
       const container = $('#stage-container');
-      const cw = container.clientWidth, ch = container.clientHeight;
+      const cw = Math.max(1, container.clientWidth), ch = Math.max(1, container.clientHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const wantW = Math.round(cw * dpr), wantH = Math.round(ch * dpr);
+      if (stageCanvas.width !== wantW || stageCanvas.height !== wantH || stageCanvas._lastDpr !== dpr) {
+        stageCanvas.width = wantW;
+        stageCanvas.height = wantH;
+        stageCanvas._lastDpr = dpr;
+        stageCanvas._lastCw = cw;
+        stageCanvas._lastCh = ch;
+        stageCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        invalidateStageRect();
+      }
       const preset = getPreset();
       const layout = getActiveLayout();
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
@@ -9078,9 +9156,19 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     const activePointers = new Map();
     let gestureState = null, lastPenActiveTime = 0;
 
-    function getCanvasPos(ev) {
-      const rect = stageCanvas.getBoundingClientRect();
-      return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+    function getCanvasPos(ev, forceRect = false) {
+      const rect = getStageRect(forceRect);
+      let x = ev.clientX - rect.left;
+      let y = ev.clientY - rect.top;
+      if (rect.width > 0 && rect.height > 0 && stageCanvas._lastCw > 0 && stageCanvas._lastCh > 0) {
+        const sx = stageCanvas._lastCw / rect.width;
+        const sy = stageCanvas._lastCh / rect.height;
+        if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002) {
+          x *= sx;
+          y *= sy;
+        }
+      }
+      return { x, y };
     }
 
     stageCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
@@ -9094,7 +9182,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (isTouch && (nowMs - lastPenActiveTime < 450) && activePointers.size === 0 && !state.prefs.penOnly) return;
 
       try { stageCanvas.setPointerCapture(ev.pointerId); } catch (_) {}
-      const pos = getCanvasPos(ev);
+      const pos = getCanvasPos(ev, true);
       activePointers.set(ev.pointerId, { x: pos.x, y: pos.y, startX: pos.x, startY: pos.y, t: nowMs, pointerType: ev.pointerType });
 
       const touchPointers = Array.from(activePointers.values()).filter(p => p.pointerType === 'touch');
@@ -9772,9 +9860,16 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const midX = (touchPointers[0].x + touchPointers[1].x) / 2, midY = (touchPointers[0].y + touchPointers[1].y) / 2;
         const ang = Math.atan2(touchPointers[1].y - touchPointers[0].y, touchPointers[1].x - touchPointers[0].x);
         if (Math.hypot(midX - gestureState.startMidX, midY - gestureState.startMidY) > 10 || Math.abs(dist - gestureState.startDist) > 10) gestureState.moved = true;
-        state.view.scale = Math.max(0.1, Math.min(5.0, gestureState.origScale * (dist / gestureState.startDist)));
-        state.view.x = gestureState.origX + (midX - gestureState.startMidX); state.view.y = gestureState.origY + (midY - gestureState.startMidY);
-        if (!state.prefs.rotLock) state.view.rotation = gestureState.origRot + (ang - gestureState.startAng);
+        const nextScale = Math.max(0.1, Math.min(5.0, gestureState.origScale * (dist / gestureState.startDist)));
+        const ratio = nextScale / Math.max(0.05, gestureState.origScale);
+        const dRot = state.prefs.rotLock ? 0 : (ang - gestureState.startAng);
+        const dx0 = gestureState.origX - gestureState.startMidX;
+        const dy0 = gestureState.origY - gestureState.startMidY;
+        const cos = Math.cos(dRot), sin = Math.sin(dRot);
+        state.view.scale = nextScale;
+        state.view.x = midX + (dx0 * cos - dy0 * sin) * ratio;
+        state.view.y = midY + (dx0 * sin + dy0 * cos) * ratio;
+        if (!state.prefs.rotLock) state.view.rotation = normalizeAngleRad(gestureState.origRot + dRot);
         updateViewportHUD(); requestRender(); return;
       }
 
@@ -9813,12 +9908,32 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           activeStroke.lineEndPt = snapLineEndpoint(activeStroke.startPt, screenToWorld(pos.x, pos.y), ev.shiftKey);
           requestRender(); return;
         }
-        const coalesced = (typeof ev.getCoalescedEvents === 'function') ? ev.getCoalescedEvents() : null;
-        const events = (coalesced && coalesced.length > 0) ? coalesced : [ev];
-        const rect = stageCanvas.getBoundingClientRect();
+        const rect = getStageRect();
+        const sx = (rect.width > 0 && stageCanvas._lastCw > 0) ? (stageCanvas._lastCw / rect.width) : 1;
+        const sy = (rect.height > 0 && stageCanvas._lastCh > 0) ? (stageCanvas._lastCh / rect.height) : 1;
+        let events = [ev];
+        if (typeof ev.getCoalescedEvents === 'function') {
+          const coalesced = ev.getCoalescedEvents();
+          if (coalesced && coalesced.length > 0) {
+            const lastCe = coalesced[coalesced.length - 1];
+            const endDiff = Math.hypot((lastCe.clientX ?? 0) - ev.clientX, (lastCe.clientY ?? 0) - ev.clientY);
+            let valid = Number.isFinite(endDiff) && endDiff <= 4;
+            if (valid) {
+              for (let k = 0; k < coalesced.length; k++) {
+                const c = coalesced[k];
+                if (!Number.isFinite(c.clientX) || !Number.isFinite(c.clientY) ||
+                    (c.clientX === 0 && c.clientY === 0 && (Math.abs(ev.clientX) > 8 || Math.abs(ev.clientY) > 8))) {
+                  valid = false;
+                  break;
+                }
+              }
+            }
+            if (valid) events = coalesced;
+          }
+        }
         for (let i = 0; i < events.length; i++) {
           const ce = events[i];
-          processStrokeSample(screenToWorld(ce.clientX - rect.left, ce.clientY - rect.top), ce.pressure ?? ev.pressure ?? 0.5, ce.timeStamp || performance.now());
+          processStrokeSample(screenToWorld((ce.clientX - rect.left) * sx, (ce.clientY - rect.top) * sy), ce.pressure ?? ev.pressure ?? 0.5, ce.timeStamp || performance.now());
         }
         requestRender(); return;
       }
@@ -10366,13 +10481,16 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         if (activeStroke.isFuchi) commitFuchiStroke();
         const touchedPages = Array.from(activeStroke.lazyUndo.slotMap.keys());
         finalizeLazyStrokeUndo(activeStroke.lazyUndo);
-        activeStroke = null; clearStrokeRenderCache();
+        activeStroke = null;
         scheduleSaveAndThumbs(touchedPages); requestRender();
       }
     }
 
     stageCanvas.addEventListener('pointerup', handlePointerUp);
     stageCanvas.addEventListener('pointercancel', handlePointerUp);
+    stageCanvas.addEventListener('lostpointercapture', (ev) => {
+      if (activePointers.has(ev.pointerId)) handlePointerUp(ev);
+    });
    
 
 
@@ -14942,6 +15060,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
     function mountProject(proj) {
       clearBubbleMergeSession();
+      clearStrokeRenderCache();
       state.project = proj; state.currentPageIdx = 0;
       const defs = getLayerDefs(proj);
       const pDef = getPanelsLayerDef(proj);
@@ -16906,6 +17025,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     }
 
     function setViewMode(mode) {
+      clearStrokeRenderCache();
       if (state.lasso && state.lasso.mode === 'transform') commitLasso();
       else if (state.lasso && state.lasso.mode === 'polygon') cancelPolygonSelection();
       if (state.wandSelection) clearWandSelection(true);
@@ -16922,8 +17042,21 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       $('#btn-close-overview').onclick = () => setViewMode('spread');
       $$('.snap-btn').forEach(btn => { btn.onclick = () => setSnapMode(btn.dataset.snap); });
       $('#btn-undo').onclick = performUndo; $('#btn-redo').onclick = performRedo;
-      $('#btn-zoom-in').onclick = () => { state.view.scale = Math.min(5, state.view.scale * 1.2); updateViewportHUD(); requestRender(); };
-      $('#btn-zoom-out').onclick = () => { state.view.scale = Math.max(0.1, state.view.scale / 1.2); updateViewportHUD(); requestRender(); };
+      const zoomAtViewportCenter = (factor) => {
+        const container = $('#stage-container');
+        const cx = container ? container.clientWidth * 0.5 : state.view.x;
+        const cy = container ? container.clientHeight * 0.5 : state.view.y;
+        const prevScale = state.view.scale;
+        const nextScale = Math.max(0.1, Math.min(5.0, prevScale * factor));
+        const ratio = nextScale / Math.max(0.05, prevScale);
+        state.view.x = cx - (cx - state.view.x) * ratio;
+        state.view.y = cy - (cy - state.view.y) * ratio;
+        state.view.scale = nextScale;
+        updateViewportHUD();
+        requestRender();
+      };
+      $('#btn-zoom-in').onclick = () => zoomAtViewportCenter(1.2);
+      $('#btn-zoom-out').onclick = () => zoomAtViewportCenter(1 / 1.2);
       bindNumericTextInput($('#hud-zoom'), {
         min: 10, max: 500, step: 10,
         getFallback: () => Math.round(state.view.scale * 100),
@@ -17502,6 +17635,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           else addLayerFolder();
           return;
         }
+        if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) { e.preventDefault(); zoomAtViewportCenter(1.18); return; }
+        if ((e.ctrlKey || e.metaKey) && (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract')) { e.preventDefault(); zoomAtViewportCenter(1 / 1.18); return; }
+        if ((e.ctrlKey || e.metaKey) && (e.key === '0' || e.code === 'Numpad0')) { e.preventDefault(); fitViewToStage(); return; }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) performRedo(); else performUndo(); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); performRedo(); }
         else if (e.key.toLowerCase() === 'b') selectTool('pen');
@@ -17541,6 +17677,12 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         }
       });
       window.addEventListener('resize', resizeStageCanvas);
+      window.addEventListener('scroll', invalidateStageRect, { passive: true, capture: true });
+      const stageContainerEl = $('#stage-container');
+      if (stageContainerEl && typeof ResizeObserver === 'function') {
+        const stageRo = new ResizeObserver(() => resizeStageCanvas());
+        stageRo.observe(stageContainerEl);
+      }
     }
 
     async function initApp() {
@@ -17556,6 +17698,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       } catch (_) {
         mountProject(createNewProjectObj({ title: '第1話 ネーム', preset: 'dojin_b5', pageCount: 4 }));
       }
+      // Ensure 1:1 canvas sync after Tailwind CDN / web fonts finish layout
+      setTimeout(() => { resizeStageCanvas(); if (state.project) fitViewToStage(); }, 180);
     }
 
 /* === AIコマ連携モジュール用ブリッジ === */
@@ -17578,10 +17722,19 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       pushUndo: (label) => pushUndo(label),
       requestRender: () => requestRender(),
       renderLayersPanel: () => typeof renderLayersPanel === 'function' && renderLayersPanel(),
-      scheduleSaveAndThumbs: (idxs) => typeof scheduleSaveAndThumbs === 'function' && scheduleSaveAndThumbs(idxs)
+      scheduleSaveAndThumbs: (idxs) => typeof scheduleSaveAndThumbs === 'function' && scheduleSaveAndThumbs(idxs),
+      clearStrokeRenderCache: () => clearStrokeRenderCache(),
+      resizeStageCanvas: () => resizeStageCanvas()
     };
 
-    window.onload = initApp;
+    let _appInitialized = false;
+    function safeInitApp() {
+      if (_appInitialized) return;
+      _appInitialized = true;
+      initApp();
+    }
+    if (document.readyState === 'complete') safeInitApp();
+    else window.addEventListener('load', safeInitApp);
   })();
   </script>
 
@@ -20191,6 +20344,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           alwaysExpanded = localStorage.getItem(PREF_EXPANDED_KEY) === '1';
         } catch (_) {}
 
+        const _lastBtnState = { snapCls: '', snapHtml: '', viewCls: '', viewHtml: '', moreCls: '', moreHtml: '' };
+
         function syncTriggerLabels() {
           if (alwaysExpanded) return;
 
@@ -20200,12 +20355,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             const snapText = (activeSnap?.textContent || '定規なし').trim();
             const isOn = snapKey !== 'off';
             const isOpen = activeMenu === 'snap';
-            btnSnap.className = isOpen
+            const nextCls = isOpen
               ? 'px-2 py-1 rounded-lg bg-emerald-600 text-white border border-emerald-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
               : isOn
                 ? 'px-2 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/70 text-emerald-200 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
                 : 'px-2 py-1 rounded-lg bg-[#222227] hover:bg-[#32323c] border border-[#3f3f46] text-slate-300 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition';
-            btnSnap.innerHTML = `<span>📐</span><span>${isOn ? snapText : '定規'}</span><span class="text-[9px] opacity-75">▾</span>`;
+            const nextHtml = `<span>📐</span><span>${isOn ? snapText : '定規'}</span><span class="text-[9px] opacity-75">▾</span>`;
+            if (_lastBtnState.snapCls !== nextCls) { btnSnap.className = nextCls; _lastBtnState.snapCls = nextCls; }
+            if (_lastBtnState.snapHtml !== nextHtml) { btnSnap.innerHTML = nextHtml; _lastBtnState.snapHtml = nextHtml; }
           }
 
           if (viewGroup) {
@@ -20223,7 +20380,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             const isOpen = activeMenu === 'view';
             const hasFlag = rotDeg !== 0 || flipX || rotLock || penOnly;
 
-            btnView.className = isOpen
+            const nextCls = isOpen
               ? 'px-2 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1 shrink-0 transition'
               : hasFlag
                 ? 'px-2 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-400/60 text-sky-100 font-semibold text-[11px] flex items-center gap-1 shrink-0 transition'
@@ -20234,7 +20391,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             if (flipX) parts.push(`<span class="text-sky-300 text-[10px]">反転</span>`);
             if (rotLock) parts.push(`<span title="回転ロック中">🔒</span>`);
             if (penOnly) parts.push(`<span title="ペン専用モードON">🖋</span>`);
-            btnView.innerHTML = `${parts.join('')}<span class="text-[9px] opacity-75">▾</span>`;
+            const nextHtml = `${parts.join('')}<span class="text-[9px] opacity-75">▾</span>`;
+            if (_lastBtnState.viewCls !== nextCls) { btnView.className = nextCls; _lastBtnState.viewCls = nextCls; }
+            if (_lastBtnState.viewHtml !== nextHtml) { btnView.innerHTML = nextHtml; _lastBtnState.viewHtml = nextHtml; }
           }
 
           if (actionBtns.length) {
@@ -20246,7 +20405,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             const dotCls = gdDot ? gdDot.className : 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
             const isOpen = activeMenu === 'more';
 
-            btnMore.className = isOpen
+            const nextCls = isOpen
               ? 'px-2.5 py-1 rounded-lg bg-sky-600 text-white border border-sky-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
               : isAiPicking
                 ? 'px-2.5 py-1 rounded-lg bg-violet-600 text-white border border-violet-400 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition animate-pulse'
@@ -20254,12 +20413,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
                   ? 'px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/45 border border-amber-400/75 text-amber-100 font-bold text-[11px] flex items-center gap-1.5 shrink-0 transition'
                   : 'px-2.5 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-slate-100 font-semibold text-[11px] flex items-center gap-1.5 shrink-0 transition';
 
-            btnMore.innerHTML = `
+            const nextHtml = `
               <span class="${dotCls}"></span>
               <span>${isAiPicking ? '✨ コマ選択中' : '連携・出力'}</span>
               ${hasAlert ? '<span class="px-1 rounded-full bg-amber-500 text-slate-950 font-bold text-[9px] leading-tight animate-pulse">!</span>' : ''}
               <span class="text-[9px] opacity-75">▾</span>
             `;
+            if (_lastBtnState.moreCls !== nextCls) { btnMore.className = nextCls; _lastBtnState.moreCls = nextCls; }
+            if (_lastBtnState.moreHtml !== nextHtml) { btnMore.innerHTML = nextHtml; _lastBtnState.moreHtml = nextHtml; }
           }
         }
 
@@ -20426,10 +20587,13 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           statusObs.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
         });
 
+        if (viewGroup) {
+          viewGroup.addEventListener('click', () => setTimeout(queueSync, 0));
+          viewGroup.addEventListener('change', () => setTimeout(queueSync, 0));
+        }
         window.addEventListener('wheel', queueSync, { passive: true });
-        window.addEventListener('pointerup', queueSync, { passive: true });
         window.addEventListener('keyup', queueSync, { passive: true });
-        window.addEventListener('load', () => setTimeout(syncTriggerLabels, 120));
+        window.addEventListener('load', () => setTimeout(syncTriggerLabels, 220));
 
         applyCompactMode(alwaysExpanded);
       }
@@ -20701,9 +20865,30 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
     const stageCanvas = api.getStageCanvas();
     if (stageCanvas) {
+      let plfStrokeTimer = null;
+      stageCanvas.addEventListener('pointerdown', () => {
+        if (plfStrokeTimer) { clearTimeout(plfStrokeTimer); plfStrokeTimer = null; }
+      }, { passive: true });
       stageCanvas.addEventListener('pointerup', () => {
-        invalidatePixelCache();
-        scheduleApply();
+        const st = api.getState();
+        if (!st || !st.project) return;
+        const defs = api.getLayerDefs(st.project);
+        const activeDef = defs.find(d => d.id === st.activeLayer);
+        // Builtin layers (pen/draft/tone) are always visible, so skip expensive pixel readback!
+        if (activeDef && (activeDef.builtin || isPanelsDef(activeDef))) return;
+        // Only invalidate the active layer's canvas on visible pages, debounced after drawing pauses
+        const scope = getActivePageScope(st);
+        for (const idx of scope.sortedIndices) {
+          const pg = st.project.pages[idx];
+          if (pg && pg.canvases && pg.canvases[st.activeLayer]) {
+            pixelCache.delete(pg.canvases[st.activeLayer]);
+          }
+        }
+        if (plfStrokeTimer) clearTimeout(plfStrokeTimer);
+        plfStrokeTimer = setTimeout(() => {
+          plfStrokeTimer = null;
+          scheduleApply();
+        }, 700);
       }, { passive: true });
     }
 
