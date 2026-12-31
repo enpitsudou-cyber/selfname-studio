@@ -2132,25 +2132,45 @@
       return defs;
     }
 
-    function getLayerDefs(proj = state.project) {
+    function createDefaultLayerDefs() {
+      return DEFAULT_LAYER_DEFS.map(l => ({ ...l }));
+    }
+
+    function getCurrentPage(proj = state.project) {
+      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) return null;
+      const idx = Math.max(0, Math.min(proj.pages.length - 1, state.currentPageIdx || 0));
+      return proj.pages[idx] || proj.pages[0];
+    }
+
+    function getPageLayerDefs(page, proj = state.project) {
+      if (!page) return createDefaultLayerDefs();
+      if (!Array.isArray(page.layerDefs) || !page.layerDefs.length) {
+        page.layerDefs = createDefaultLayerDefs();
+      }
+      return normalizeLayerDefs(page.layerDefs);
+    }
+
+    function getLayerDefs(proj = state.project, page = null) {
       if (!proj) return DEFAULT_LAYER_DEFS;
+      const targetPage = page || getCurrentPage(proj);
+      if (targetPage) return getPageLayerDefs(targetPage, proj);
       if (!Array.isArray(proj.layerDefs) || !proj.layerDefs.length) {
-        proj.layerDefs = DEFAULT_LAYER_DEFS.map(l => ({ ...l }));
+        proj.layerDefs = createDefaultLayerDefs();
       }
       return normalizeLayerDefs(proj.layerDefs);
     }
 
-    function getDrawableLayerDefs(proj = state.project) {
-      return getLayerDefs(proj).filter(l => isDrawableLayerDef(l));
+    function getDrawableLayerDefs(proj = state.project, page = null) {
+      return getLayerDefs(proj, page).filter(l => isDrawableLayerDef(l));
     }
 
-    function getPanelsLayerDef(proj = state.project) {
-      return getLayerDefs(proj).find(l => isPanelsDef(l)) || null;
+    function getPanelsLayerDef(proj = state.project, page = null) {
+      return getLayerDefs(proj, page).find(l => isPanelsDef(l)) || null;
     }
 
-    function isItemAbovePanels(item, proj = state.project) {
+    function isItemAbovePanels(item, proj = state.project, page = null) {
       if (!item || isPanelsDef(item)) return false;
-      const defs = getLayerDefs(proj);
+      const defs = getLayerDefs(proj, page);
       const pIdx = defs.findIndex(d => isPanelsDef(d));
       if (pIdx < 0) return false;
       const targetId = (!isFolderDef(item) && item.parentId) ? item.parentId : item.id;
@@ -2158,44 +2178,77 @@
       return idx >= 0 && idx < pIdx;
     }
 
-    function getFolderDefs(proj = state.project) {
-      return getLayerDefs(proj).filter(l => isFolderDef(l));
+    function getFolderDefs(proj = state.project, page = null) {
+      return getLayerDefs(proj, page).filter(l => isFolderDef(l));
     }
 
-    function getFolderChildren(folderId, proj = state.project) {
-      return getLayerDefs(proj).filter(l => isDrawableLayerDef(l) && l.parentId === folderId);
+    function getFolderChildren(folderId, proj = state.project, page = null) {
+      return getLayerDefs(proj, page).filter(l => isDrawableLayerDef(l) && l.parentId === folderId);
     }
 
-    function getLayerDef(layerId, proj = state.project) {
-      return getLayerDefs(proj).find(l => l.id === layerId) || getDrawableLayerDefs(proj)[0] || getLayerDefs(proj)[0];
+    function getLayerDef(layerId, proj = state.project, page = null) {
+      const defs = getLayerDefs(proj, page);
+      return defs.find(l => l.id === layerId) || defs.find(l => isDrawableLayerDef(l)) || defs[0];
     }
 
-    function getParentFolderDef(item, proj = state.project) {
+    function pageHasDrawableLayer(page, layerId) {
+      if (!page || !layerId) return false;
+      return getPageLayerDefs(page).some(l => l.id === layerId && isDrawableLayerDef(l));
+    }
+
+    function getParentFolderDef(item, proj = state.project, page = null) {
       if (!item || !item.parentId) return null;
-      return getLayerDefs(proj).find(l => l.id === item.parentId && isFolderDef(l)) || null;
+      return getLayerDefs(proj, page).find(l => l.id === item.parentId && isFolderDef(l)) || null;
     }
 
-    function isLayerEffectivelyVisible(layerId, proj = state.project) {
-      const def = getLayerDef(layerId, proj);
+    function isLayerEffectivelyVisible(layerId, proj = state.project, page = null) {
+      const def = getLayerDef(layerId, proj, page);
       if (!def || !def.visible) return false;
-      const parent = getParentFolderDef(def, proj);
+      const parent = getParentFolderDef(def, proj, page);
       if (parent && !parent.visible) return false;
       return true;
     }
 
-    function getLayerEffectiveOpacity(def, proj = state.project) {
+    function getLayerEffectiveOpacity(def, proj = state.project, page = null) {
       if (!def) return 1;
-      const parent = getParentFolderDef(def, proj);
+      const parent = getParentFolderDef(def, proj, page);
       return (def.opacity ?? 1) * (parent ? (parent.opacity ?? 1) : 1);
+    }
+
+    function syncPanelsVisibleForCurrentPage() {
+      const pDef = getPanelsLayerDef(state.project, getCurrentPage());
+      const v = pDef ? !!pDef.visible : true;
+      state.layers.panels.visible = v;
+      const chk = $('#chk-layer-panels');
+      if (chk) chk.checked = v;
     }
 
     function setPanelsVisible(val) {
       const v = !!val;
       state.layers.panels.visible = v;
-      const pDef = getPanelsLayerDef();
+      const pDef = getPanelsLayerDef(state.project, getCurrentPage());
       if (pDef) pDef.visible = v;
       const chk = $('#chk-layer-panels');
       if (chk) chk.checked = v;
+    }
+
+    function syncCurrentPageActiveLayer(preferredLayerId = null) {
+      const page = getCurrentPage();
+      if (!page) return;
+      const defs = getPageLayerDefs(page);
+      const candidates = [preferredLayerId, page.activeLayer, state.activeLayer, 'pen'];
+      let chosen = null;
+      for (const cid of candidates) {
+        if (!cid) continue;
+        const found = defs.find(d => d.id === cid);
+        if (found) { chosen = found.id; break; }
+      }
+      if (!chosen) {
+        chosen = (defs.find(d => isDrawableLayerDef(d)) || defs[0])?.id || 'pen';
+      }
+      state.activeLayer = chosen;
+      page.activeLayer = chosen;
+      syncPanelsVisibleForCurrentPage();
     }
 
     function guardDrawableActiveLayer(actionLabel = '描画') {
@@ -2233,202 +2286,206 @@
       return page.panelMask;
     }
 
-    /* ----- NATIVE PAGE-SCOPED LAYER & FOLDER OWNERSHIP ENGINE ----- */
-    const _layerPixelCache = new WeakMap();
-    let _layerPixelCacheRev = 1;
-
-    function invalidateLayerPixelCache(canvas = null) {
-      if (canvas) {
-        _layerPixelCache.delete(canvas);
-      } else {
-        _layerPixelCacheRev++;
-      }
-    }
-
-    function pageHasLayerPixels(page, layerId) {
-      const c = page && page.canvases && page.canvases[layerId];
-      if (!c || !c.width || !c.height) return false;
-      const hit = _layerPixelCache.get(c);
-      if (hit && hit.rev === _layerPixelCacheRev) return hit.has;
-      const has = isCanvasNonEmpty(c);
-      _layerPixelCache.set(c, { rev: _layerPixelCacheRev, has });
-      return has;
-    }
+    /* ----- PER-PAGE INDEPENDENT LAYER MIGRATION & PAGE SWITCHING ENGINE ----- */
+    function invalidateLayerPixelCache() {}
 
     function getCurrentPageId(proj = state.project) {
-      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) return null;
-      const idx = Math.max(0, Math.min(proj.pages.length - 1, state.currentPageIdx || 0));
-      return proj.pages[idx] ? proj.pages[idx].id : null;
+      const pg = getCurrentPage(proj);
+      return pg ? pg.id : null;
     }
 
-    function findFirstPixelPageIdForLayer(proj, layerId) {
-      if (!proj || !Array.isArray(proj.pages)) return null;
-      for (let i = 0; i < proj.pages.length; i++) {
-        if (pageHasLayerPixels(proj.pages[i], layerId)) return proj.pages[i].id;
+    /**
+     * Migrates legacy projects (where a single shared proj.layerDefs existed across all pages)
+     * into 100% independent per-page page.layerDefs without losing any drawings or folders.
+     */
+    function migrateLegacySharedLayerDefs(proj = state.project) {
+      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) return 0;
+      const legacyDefs = (Array.isArray(proj.layerDefs) && proj.layerDefs.length)
+        ? normalizeLayerDefs(proj.layerDefs.map(l => ({ ...l })))
+        : createDefaultLayerDefs();
+      const validPageIds = new Set(proj.pages.map(p => p.id));
+      const fallbackPageId = proj.pages[0].id;
+      let migratedPages = 0;
+
+      // Pre-scan actual pixels per legacy custom layer across all pages
+      const pixPagesByLayer = new Map();
+      for (const d of legacyDefs) {
+        if (!isDrawableLayerDef(d) || d.builtin) continue;
+        const pSet = new Set();
+        proj.pages.forEach((pg) => {
+          const c = pg && pg.canvases && pg.canvases[d.id];
+          if (c && isCanvasNonEmpty(c)) pSet.add(pg.id);
+        });
+        pixPagesByLayer.set(d.id, pSet);
       }
-      return null;
+
+      proj.pages.forEach((pg) => {
+        if (Array.isArray(pg.layerDefs) && pg.layerDefs.length) {
+          normalizeLayerDefs(pg.layerDefs);
+          return;
+        }
+        migratedPages++;
+
+        // Determine which custom layers belong to this page
+        const includedCustomIds = new Set();
+        for (const d of legacyDefs) {
+          if (!isDrawableLayerDef(d) || d.builtin) continue;
+          const pSet = pixPagesByLayer.get(d.id) || new Set();
+          if (pSet.has(pg.id)) {
+            includedCustomIds.add(d.id);
+          } else if (pSet.size === 0) {
+            const owner = d.ownerPageId || d._ownerPageId;
+            const resolvedOwner = (owner && validPageIds.has(owner)) ? owner : fallbackPageId;
+            if (resolvedOwner === pg.id || d.sharedAcrossPages) {
+              includedCustomIds.add(d.id);
+            }
+          }
+        }
+
+        // Determine which folders belong to this page
+        const includedFolderIds = new Set();
+        for (const d of legacyDefs) {
+          if (!isFolderDef(d)) continue;
+          const customKids = legacyDefs.filter(k => isDrawableLayerDef(k) && k.parentId === d.id && !k.builtin);
+          if (customKids.length > 0) {
+            if (customKids.some(k => includedCustomIds.has(k.id))) {
+              includedFolderIds.add(d.id);
+            }
+          } else {
+            const owner = d.ownerPageId || d._ownerPageId;
+            const resolvedOwner = (owner && validPageIds.has(owner)) ? owner : fallbackPageId;
+            if (resolvedOwner === pg.id || d.sharedAcrossPages) {
+              includedFolderIds.add(d.id);
+            }
+          }
+        }
+
+        const pageDefs = [];
+        for (const d of legacyDefs) {
+          if (isPanelsDef(d) || d.builtin) {
+            const clone = { ...d };
+            delete clone.ownerPageId;
+            delete clone._ownerPageId;
+            delete clone.sharedAcrossPages;
+            if (clone.parentId && !includedFolderIds.has(clone.parentId)) {
+              clone.parentId = null;
+              clone.clipping = false;
+            }
+            pageDefs.push(clone);
+          } else if (isFolderDef(d)) {
+            if (includedFolderIds.has(d.id)) {
+              const clone = { ...d };
+              delete clone.ownerPageId;
+              delete clone._ownerPageId;
+              delete clone.sharedAcrossPages;
+              pageDefs.push(clone);
+            }
+          } else if (isDrawableLayerDef(d)) {
+            if (includedCustomIds.has(d.id)) {
+              const clone = { ...d };
+              delete clone.ownerPageId;
+              delete clone._ownerPageId;
+              delete clone.sharedAcrossPages;
+              if (clone.parentId && !includedFolderIds.has(clone.parentId)) {
+                clone.parentId = null;
+                clone.clipping = false;
+              }
+              pageDefs.push(clone);
+            }
+          }
+        }
+
+        pg.layerDefs = normalizeLayerDefs(pageDefs);
+        // Prune canvases for custom layers not belonging to this page
+        if (pg.canvases) {
+          const allowedDrawables = new Set(pg.layerDefs.filter(l => isDrawableLayerDef(l)).map(l => l.id));
+          Object.keys(pg.canvases).forEach(k => {
+            if (!allowedDrawables.has(k)) delete pg.canvases[k];
+          });
+        }
+        const firstDraw = pg.layerDefs.find(l => l.id === 'pen' && isDrawableLayerDef(l)) || pg.layerDefs.find(l => isDrawableLayerDef(l));
+        pg.activeLayer = firstDraw ? firstDraw.id : 'pen';
+      });
+
+      return migratedPages;
     }
 
     function assignMissingLayerOwners(proj = state.project) {
-      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) return;
-      const defs = getLayerDefs(proj);
-      const validPageIds = new Set(proj.pages.map(p => p.id));
-      const fallbackPageId = proj.pages[0].id;
-
-      // Pass 1: custom drawable layers
-      for (const d of defs) {
-        if (!d || d.builtin || isPanelsDef(d) || isFolderDef(d)) continue;
-        if (!d.ownerPageId && d._ownerPageId) {
-          d.ownerPageId = d._ownerPageId;
-          delete d._ownerPageId;
-        }
-        if (d.sharedAcrossPages) continue;
-        if (!d.ownerPageId || !validPageIds.has(d.ownerPageId)) {
-          d.ownerPageId = findFirstPixelPageIdForLayer(proj, d.id) || fallbackPageId;
-        }
-      }
-
-      // Pass 2: custom folders
-      for (const d of defs) {
-        if (!isFolderDef(d)) continue;
-        if (!d.ownerPageId && d._ownerPageId) {
-          d.ownerPageId = d._ownerPageId;
-          delete d._ownerPageId;
-        }
-        if (d.sharedAcrossPages) continue;
-        if (!d.ownerPageId || !validPageIds.has(d.ownerPageId)) {
-          const customKids = defs.filter(k => isDrawableLayerDef(k) && k.parentId === d.id && !k.builtin);
-          let inferred = null;
-          for (const k of customKids) {
-            inferred = (k.ownerPageId && validPageIds.has(k.ownerPageId))
-              ? k.ownerPageId
-              : findFirstPixelPageIdForLayer(proj, k.id);
-            if (inferred) break;
-          }
-          d.ownerPageId = inferred || fallbackPageId;
-        }
-      }
+      return migrateLegacySharedLayerDefs(proj);
     }
 
-    function getLayerPanelScope(proj = state.project) {
-      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) {
-        return {
-          mode: state.ui.layerScopeMode || 'page',
-          curIdx: 0,
-          sortedIndices: [],
-          indexSet: new Set(),
-          pageIds: new Set(),
-          label: 'P1',
-          isSpreadView: false,
-          spreadIndices: [],
-          leftIdx: -1,
-          rightIdx: -1
-        };
-      }
-      const curIdx = Math.max(0, Math.min(proj.pages.length - 1, state.currentPageIdx || 0));
-      const layout = getActiveLayout();
-      const layoutSlots = Array.isArray(layout.slots) ? layout.slots : [];
-      const isSpreadView = layoutSlots.length === 2;
-      const spreadIndices = Array.from(new Set(layoutSlots.map(s => s.pageIdx).filter(i => proj.pages[i]))).sort((a, b) => a - b);
-      const leftIdx = isSpreadView ? layoutSlots[0].pageIdx : -1;
-      const rightIdx = isSpreadView ? layoutSlots[1].pageIdx : -1;
-
-      const rawMode = state.ui.layerScopeMode || 'page';
-      let sortedIndices;
-      if (rawMode === 'all') {
-        sortedIndices = proj.pages.map((_, i) => i);
-      } else if (rawMode === 'spread' && isSpreadView) {
-        sortedIndices = spreadIndices;
-      } else {
-        sortedIndices = [curIdx];
-      }
-
-      const indexSet = new Set(sortedIndices);
-      const pageIds = new Set(sortedIndices.map(i => proj.pages[i].id));
-      const label = rawMode === 'all'
-        ? `全${proj.pages.length}P`
-        : (sortedIndices.length === 2 ? `P${sortedIndices[0] + 1}-P${sortedIndices[1] + 1}` : `P${curIdx + 1}`);
-
-      return {
-        mode: rawMode,
-        curIdx,
-        sortedIndices,
-        indexSet,
-        pageIds,
-        label,
-        isSpreadView,
-        spreadIndices,
-        leftIdx,
-        rightIdx
-      };
-    }
-
-    function isLayerDefVisibleInScope(def, scope = null, proj = state.project, defs = null) {
+    function isLayerDefVisibleInScope(def, _scope = null, proj = state.project) {
       if (!def || !proj) return false;
-      const sc = scope || getLayerPanelScope(proj);
-      if (sc.mode === 'all') return true;
-      if (def.builtin || isPanelsDef(def) || def.sharedAcrossPages) return true;
+      const curDefs = getPageLayerDefs(getCurrentPage(proj), proj);
+      return curDefs.some(d => d.id === def.id);
+    }
 
-      if (isDrawableLayerDef(def)) {
-        if (def.ownerPageId && sc.pageIds.has(def.ownerPageId)) return true;
-        for (const idx of sc.sortedIndices) {
-          if (pageHasLayerPixels(proj.pages[idx], def.id)) return true;
-        }
-        return false;
+    function switchActivePage(targetPageIdx, { commitSelections = true, preserveToolMode = false } = {}) {
+      if (!state.project || !state.project.pages || !state.project.pages.length) return false;
+      const clamped = Math.max(0, Math.min(state.project.pages.length - 1, targetPageIdx));
+      const prevIdx = state.currentPageIdx;
+      const prevPage = state.project.pages[prevIdx];
+      if (prevPage) prevPage.activeLayer = state.activeLayer;
+
+      if (commitSelections && prevIdx !== clamped) {
+        if (state.lasso && state.lasso.mode === 'transform') commitLasso();
+        else if (state.lasso && state.lasso.mode === 'polygon') cancelPolygonSelection();
+        if (state.wandSelection) clearWandSelection(true);
+        clearSelectedPanel();
       }
 
-      if (isFolderDef(def)) {
-        if (def.ownerPageId && sc.pageIds.has(def.ownerPageId)) return true;
-        const allDefs = defs || getLayerDefs(proj);
-        const customKids = allDefs.filter(k => isDrawableLayerDef(k) && k.parentId === def.id && !k.builtin);
-        return customKids.some(k => isLayerDefVisibleInScope(k, sc, proj, allDefs));
+      clearBubbleMergeSession();
+      clearStrokeRenderCache();
+      const prevSlots = getActiveLayout().slots.length;
+      state.currentPageIdx = clamped;
+      if (prevIdx !== clamped) state.selectedBubble = null;
+
+      const nextPage = state.project.pages[clamped];
+      const preferred = preserveToolMode ? null : (nextPage ? nextPage.activeLayer : null);
+      syncCurrentPageActiveLayer(preferred);
+
+      if (state.batchGroupMode) {
+        state.batchSelectedLayerIds.clear();
+        updateBatchBarUI();
       }
 
+      renderPagesPanel();
+      renderLayersPanel();
+      if (prevSlots !== getActiveLayout().slots.length) {
+        fitViewToStage();
+      } else {
+        updateViewportHUD();
+        requestRender();
+      }
       return true;
     }
 
-    function ensureActiveLayerInScope(scope = null) {
-      if (!state.project) return false;
-      const defs = getLayerDefs(state.project);
-      const sc = scope || getLayerPanelScope(state.project);
-      const activeDef = defs.find(d => d.id === state.activeLayer);
-      if (activeDef && isLayerDefVisibleInScope(activeDef, sc, state.project, defs)) return false;
-
-      const fallback =
-        defs.find(d => d.id === 'pen' && isLayerDefVisibleInScope(d, sc, state.project, defs)) ||
-        defs.find(d => isDrawableLayerDef(d) && isLayerDefVisibleInScope(d, sc, state.project, defs));
-      if (fallback && state.activeLayer !== fallback.id) {
-        state.activeLayer = fallback.id;
-        return true;
-      }
-      return false;
-    }
-
-    function setLayerScopeMode(mode) {
-      const next = (mode === 'all' || mode === 'spread' || mode === 'page') ? mode : 'page';
-      state.ui.layerScopeMode = next;
-      try { localStorage.setItem(LAYER_SCOPE_PREF_KEY, next); } catch (_) {}
-      invalidateLayerPixelCache();
-      ensureActiveLayerInScope();
-      updateViewportHUD();
-      renderLayersPanel();
-    }
-
     function switchActivePageInSpread(targetPageIdx) {
-      if (!state.project || !state.project.pages[targetPageIdx]) return;
-      if (state.currentPageIdx === targetPageIdx) return;
-      if (state.lasso && state.lasso.mode === 'transform') commitLasso();
-      else if (state.lasso && state.lasso.mode === 'polygon') cancelPolygonSelection();
-      if (state.wandSelection) clearWandSelection(true);
-      clearSelectedPanel();
-      state.currentPageIdx = targetPageIdx;
-      state.selectedBubble = null;
-      invalidateLayerPixelCache();
-      ensureActiveLayerInScope();
-      renderPagesPanel();
-      renderLayersPanel();
-      updateViewportHUD();
-      requestRender();
+      return switchActivePage(targetPageIdx, { commitSelections: true });
+    }
+
+    function autoSwitchActivePageAtWorld(wPt) {
+      if (!state.project || !wPt) return getCurrentPage();
+      const layout = getActiveLayout();
+      if (!layout.slots || layout.slots.length <= 1) return getCurrentPage();
+      const hitSlot = layout.slots.find(s => wPt.x >= s.offsetX && wPt.x < s.offsetX + s.w);
+      if (hitSlot && hitSlot.pageIdx !== state.currentPageIdx) {
+        const prevPage = getCurrentPage();
+        if (prevPage) prevPage.activeLayer = state.activeLayer;
+        clearBubbleMergeSession();
+        clearStrokeRenderCache();
+        state.currentPageIdx = hitSlot.pageIdx;
+        const nextPage = state.project.pages[hitSlot.pageIdx];
+        let preferred = nextPage ? nextPage.activeLayer : null;
+        const nextDefs = getPageLayerDefs(nextPage);
+        if (state.activeTool === 'draft' && nextDefs.some(d => d.id === 'draft' && isDrawableLayerDef(d))) preferred = 'draft';
+        else if (state.activeTool === 'tone' && nextDefs.some(d => d.id === 'tone' && isDrawableLayerDef(d))) preferred = 'tone';
+        syncCurrentPageActiveLayer(preferred);
+        renderPagesPanel();
+        renderLayersPanel();
+        updateViewportHUD();
+      }
+      return getCurrentPage();
     }
 
     /* =========================================================================
@@ -2597,12 +2654,20 @@
        ========================================================================= */
     function createEmptyPage(preset = getPreset(), layerDefs = null) {
       const { inner } = getFrameRects(preset);
-      const defs = (layerDefs || (state.project ? getLayerDefs(state.project) : DEFAULT_LAYER_DEFS)).filter(l => isDrawableLayerDef(l));
+      const ownLayerDefs = normalizeLayerDefs(
+        Array.isArray(layerDefs) && layerDefs.length
+          ? layerDefs.map(l => ({ ...l }))
+          : createDefaultLayerDefs()
+      );
+      const drawables = ownLayerDefs.filter(l => isDrawableLayerDef(l));
       const canvases = {};
-      defs.forEach(l => { canvases[l.id] = createLayerCanvas(preset.canvasW, preset.canvasH); });
+      drawables.forEach(l => { canvases[l.id] = createLayerCanvas(preset.canvasW, preset.canvasH); });
+      const initActive = (drawables.find(l => l.id === 'pen') || drawables[0])?.id || 'pen';
       return {
         id: uid('pg'),
         memo: '',
+        layerDefs: ownLayerDefs,
+        activeLayer: initActive,
         canvases,
         panelMask: null,
         panels: [{
@@ -2621,8 +2686,8 @@
 
     function createNewProjectObj({ title = '無題のネーム', series = 'オリジナル', episode = '第1話', preset = 'dojin_b5', customSpec = null, startSide = 'left', pageCount = 4 } = {}) {
       const p = customSpec ? buildCustomPresetFromSpec(customSpec) : (PRESETS[preset] || PRESETS.dojin_b5);
-      const layerDefs = DEFAULT_LAYER_DEFS.map(l => ({ ...l }));
-      const pages = Array.from({ length: Math.max(1, pageCount) }, () => createEmptyPage(p, layerDefs));
+      const layerDefs = createDefaultLayerDefs();
+      const pages = Array.from({ length: Math.max(1, pageCount) }, () => createEmptyPage(p, createDefaultLayerDefs()));
       return {
         id: uid('proj'), title, series, episode, preset: customSpec ? 'custom' : preset,
         customSpec: customSpec ? { ...customSpec } : null,
@@ -2676,11 +2741,19 @@
         const pg = state.project.pages[s.pageIdx];
         if (!pg) return null;
         const canvases = {};
-        Object.keys(s.canvases || {}).forEach(k => {
-          const src = ensurePageLayerCanvas(pg, k);
-          canvases[k] = cloneOptionalCanvas(src);
-        });
+        if (s.layerDefs !== undefined) {
+          getDrawableLayerDefs(state.project, pg).forEach(l => {
+            canvases[l.id] = cloneOptionalCanvas(ensurePageLayerCanvas(pg, l.id));
+          });
+        } else {
+          Object.keys(s.canvases || {}).forEach(k => {
+            const src = ensurePageLayerCanvas(pg, k);
+            canvases[k] = cloneOptionalCanvas(src);
+          });
+        }
         const out = { pageIdx: s.pageIdx, canvases };
+        if (s.layerDefs !== undefined) out.layerDefs = JSON.parse(JSON.stringify(getPageLayerDefs(pg)));
+        if (s.activeLayer !== undefined) out.activeLayer = pg.activeLayer || state.activeLayer;
         if (s.panelMask !== undefined) out.panelMask = cloneOptionalCanvas(pg.panelMask);
         if (s.panels !== undefined) out.panels = JSON.parse(JSON.stringify(pg.panels));
         if (s.panelSplits !== undefined) out.panelSplits = pg.panelSplits ? JSON.parse(JSON.stringify(pg.panelSplits)) : pg.panelSplits;
@@ -2742,6 +2815,16 @@
       for (const s of snap.snapSlots) {
         const pg = state.project.pages[s.pageIdx];
         if (!pg) continue;
+        if (s.layerDefs !== undefined) {
+          pg.layerDefs = normalizeLayerDefs(JSON.parse(JSON.stringify(s.layerDefs)));
+          const allowed = new Set(pg.layerDefs.filter(l => isDrawableLayerDef(l)).map(l => l.id));
+          if (pg.canvases) {
+            Object.keys(pg.canvases).forEach(k => { if (!allowed.has(k)) delete pg.canvases[k]; });
+          }
+        }
+        if (s.activeLayer !== undefined) {
+          pg.activeLayer = s.activeLayer;
+        }
         Object.keys(s.canvases || {}).forEach(k => {
           const dest = ensurePageLayerCanvas(pg, k);
           const ctx = dest.getContext('2d');
@@ -2766,7 +2849,9 @@
       if (selectedPanel && !getSelectedPanelContext()) {
         selectedPanel = null;
       }
+      syncCurrentPageActiveLayer();
       updatePanelEditBar();
+      updateViewportHUD();
       renderLayersPanel();
       scheduleSaveAndThumbs(snap.snapSlots.map(s => s.pageIdx));
       requestRender();
@@ -2783,15 +2868,18 @@
       if (!state.project) return;
       clearStrokeRenderCache();
       const layout = getActiveLayout();
-      const defs = getDrawableLayerDefs();
       const snapSlots = layout.slots.map(slot => {
         const pg = state.project.pages[slot.pageIdx];
+        const pgDefs = getPageLayerDefs(pg);
+        const pgDrawables = pgDefs.filter(l => isDrawableLayerDef(l));
         const canvases = {};
-        defs.forEach(l => {
+        pgDrawables.forEach(l => {
           canvases[l.id] = cloneOptionalCanvas(ensurePageLayerCanvas(pg, l.id));
         });
         return {
           pageIdx: slot.pageIdx,
+          layerDefs: JSON.parse(JSON.stringify(pgDefs)),
+          activeLayer: pg.activeLayer || state.activeLayer,
           canvases,
           panelMask: cloneOptionalCanvas(pg.panelMask),
           panels: JSON.parse(JSON.stringify(pg.panels)),
@@ -2967,9 +3055,11 @@
       return c;
     }
 
-    function buildStrokeRenderCache(targetLayerId) {
+    function buildStrokeRenderCache(targetLayerId, targetPageIdx = state.currentPageIdx) {
       if (!state.project || !targetLayerId) return null;
-      const defsBottomUp = [...getLayerDefs()].reverse();
+      const targetPage = state.project.pages[targetPageIdx];
+      if (!targetPage) return null;
+      const defsBottomUp = [...getPageLayerDefs(targetPage)].reverse();
       const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
       if (idx < 0) return null;
       const targetDef = defsBottomUp[idx];
@@ -2977,7 +3067,7 @@
         return null;
       }
       if (targetDef.parentId) {
-        const pFld = getParentFolderDef(targetDef);
+        const pFld = getParentFolderDef(targetDef, state.project, targetPage);
         if (!pFld || !pFld.visible || (pFld.blendMode && pFld.blendMode !== 'pass-through') || (pFld.opacity ?? 1) < 0.999 || isLayerInClippingGroup(defsBottomUp, pFld.id)) {
           return null;
         }
@@ -2985,62 +3075,73 @@
 
       const preset = getPreset();
       const layout = getActiveLayout();
+      const targetSlot = layout.slots.find(s => s.pageIdx === targetPageIdx);
+      if (!targetSlot) return null;
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
       const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
 
       const cacheKey = [
         _strokeCacheEpoch,
         state.project.id || '',
+        targetPageIdx,
         targetLayerId, spreadW, spreadH, Math.round(state.view.scale * 20),
         layout.slots.map(s => {
           const pg = state.project.pages[s.pageIdx];
-          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.text}`).join(',')}`;
+          const pDefs = getPageLayerDefs(pg);
+          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
         }).join('|'),
-        defsBottomUp.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join('|'),
-        state.layers.paper.visible?1:0, state.layers.panels.visible?1:0,
+        state.layers.paper.visible?1:0,
         state.layers.bubbles.visible?1:0, state.layers.guides.visible?1:0,
         JSON.stringify(state.guides || {})
       ].join('##');
 
       if (strokeRenderCache && strokeRenderCache.key === cacheKey) return strokeRenderCache;
 
-      const drawCacheLayer = (tCtx, lyr) => {
-        if (isPanelsDef(lyr)) {
-          for (const slot of layout.slots) drawPanelBorders(tCtx, state.project.pages[slot.pageIdx], slot.offsetX);
-          return;
-        }
-        if (lyr.whiteBorder) {
-          const src = getClipScratchCanvas('HALO_SRC', spreadW, spreadH);
-          const sCtx = src.getContext('2d');
-          sCtx.clearRect(0, 0, spreadW, spreadH);
-          for (const slot of layout.slots) sCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset), slot.offsetX, 0);
-          drawCanvasWithWhiteBorder(tCtx, src, 0, lyr.whiteBorderWidth || 6);
-        } else {
-          for (const slot of layout.slots) {
-            tCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset), slot.offsetX, 0);
-          }
-        }
-      };
-
       const belowCanvas = getStrokeCacheCanvas(true, spreadW, spreadH);
       const bCtx = belowCanvas.getContext('2d');
       bCtx.clearRect(0, 0, spreadW, spreadH);
-      for (const slot of layout.slots) {
-        bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
-        bCtx.fillRect(slot.offsetX, 0, slot.w, slot.h);
-      }
-      const belowDefs = defsBottomUp.slice(0, idx);
-      if (belowDefs.length) {
-        compositeDrawingLayers(bCtx, belowDefs, spreadW, spreadH, drawCacheLayer);
-      }
 
       const aboveCanvas = getStrokeCacheCanvas(false, spreadW, spreadH);
       const aCtx = aboveCanvas.getContext('2d');
       aCtx.clearRect(0, 0, spreadW, spreadH);
-      const aboveDefs = defsBottomUp.slice(idx + 1);
-      if (aboveDefs.length) {
-        compositeDrawingLayers(aCtx, aboveDefs, spreadW, spreadH, drawCacheLayer);
+
+      for (const slot of layout.slots) {
+        const pg = state.project.pages[slot.pageIdx];
+        const pgDefsBottomUp = [...getPageLayerDefs(pg)].reverse();
+
+        bCtx.save();
+        bCtx.beginPath(); bCtx.rect(slot.offsetX, 0, slot.w, slot.h); bCtx.clip();
+        bCtx.translate(slot.offsetX, 0);
+        bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
+        bCtx.fillRect(0, 0, slot.w, slot.h);
+
+        const drawPageLayer = (tCtx, lyr) => {
+          if (isPanelsDef(lyr)) {
+            drawPanelBorders(tCtx, pg, 0);
+            return;
+          }
+          const src = ensurePageLayerCanvas(pg, lyr.id, preset);
+          if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, 0, lyr.whiteBorderWidth || 6);
+          else tCtx.drawImage(src, 0, 0);
+        };
+
+        if (slot.pageIdx === targetPageIdx) {
+          const belowDefs = pgDefsBottomUp.slice(0, idx);
+          if (belowDefs.length) compositeDrawingLayers(bCtx, belowDefs, slot.w, slot.h, drawPageLayer);
+          bCtx.restore();
+
+          aCtx.save();
+          aCtx.beginPath(); aCtx.rect(slot.offsetX, 0, slot.w, slot.h); aCtx.clip();
+          aCtx.translate(slot.offsetX, 0);
+          const aboveDefs = pgDefsBottomUp.slice(idx + 1);
+          if (aboveDefs.length) compositeDrawingLayers(aCtx, aboveDefs, slot.w, slot.h, drawPageLayer);
+          aCtx.restore();
+        } else {
+          compositeDrawingLayers(bCtx, pgDefsBottomUp, slot.w, slot.h, drawPageLayer);
+          bCtx.restore();
+        }
       }
+
       if (state.layers.bubbles.visible) {
         for (const slot of layout.slots) {
           const page = state.project.pages[slot.pageIdx];
@@ -3066,7 +3167,7 @@
         aCtx.fillRect(foldX - 24, 0, 48, layout.totalH);
       }
 
-      return { key: cacheKey, layerId: targetLayerId, belowCanvas, aboveCanvas };
+      return { key: cacheKey, layerId: targetLayerId, pageIdx: targetPageIdx, belowCanvas, aboveCanvas };
     }
 
     function clearStrokeRenderCache() { strokeRenderCache = null; _strokeCacheEpoch++; }
@@ -4274,95 +4375,93 @@
       targetCtx.drawImage(srcCanvas, sx, sy, sw, sh, offsetX + sx, sy, sw, sh);
     }
 
-    function drawDrawableLayerWithActiveStroke(targetCtx, lyr, layout, preset, spreadW, spreadH, dirtyRect = null) {
+    function drawSlotDrawableLayerWithActiveStroke(targetCtx, lyr, slot, page, preset, localDirtyRect = null) {
+      const w = slot.w, h = slot.h, ox = slot.offsetX;
+      const strokeForThisSlot = activeStroke && activeStroke.targetPageIdx === slot.pageIdx;
+      const moveForThisSlot = layerMoveState && layerMoveState.targetPageIdx === slot.pageIdx && layerMoveState.origSpreads && layerMoveState.origSpreads[lyr.id];
+
       const renderDirect = (destCtx, clipR = null) => {
-        if (layerMoveState && layerMoveState.origSpreads && layerMoveState.origSpreads[lyr.id]) {
-          destCtx.drawImage(layerMoveState.origSpreads[lyr.id], layerMoveState.dx, layerMoveState.dy);
+        if (moveForThisSlot) {
+          destCtx.drawImage(layerMoveState.origSpreads[lyr.id], layerMoveState.dx - ox, layerMoveState.dy);
           return;
         }
-        const isFillPenErase = activeStroke && activeStroke.isFillPen && activeStroke.fillPenMode === 'erase' && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id;
-        const maskEraseThis = (activeStroke && activeStroke.isMaskedEraser && activeStroke.previewCanvas &&
+        const isFillPenErase = strokeForThisSlot && activeStroke.isFillPen && activeStroke.fillPenMode === 'erase' && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id;
+        const maskEraseThis = (strokeForThisSlot && activeStroke.isMaskedEraser && activeStroke.previewCanvas &&
           (activeStroke.eraserScope === 'all' || activeStroke.layerKey === lyr.id)) || isFillPenErase;
         if (maskEraseThis) {
-          const mScratch = getMaskEraseScratch(spreadW, spreadH);
+          const mScratch = getMaskEraseScratch(w, h);
           const mCtx = mScratch.getContext('2d');
           if (clipR) mCtx.clearRect(clipR.x, clipR.y, clipR.w, clipR.h);
-          else mCtx.clearRect(0, 0, spreadW, spreadH);
+          else mCtx.clearRect(0, 0, w, h);
           mCtx.globalCompositeOperation = 'source-over';
           mCtx.globalAlpha = 1;
-          for (const slot of layout.slots) {
-            const c = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
-            if (clipR) blitSubRect(mCtx, c, slot.offsetX, clipR.x, clipR.y, clipR.w, clipR.h);
-            else mCtx.drawImage(c, slot.offsetX, 0);
-          }
+          const c = ensurePageLayerCanvas(page, lyr.id, preset);
+          if (clipR) blitSubRect(mCtx, c, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else mCtx.drawImage(c, 0, 0);
           mCtx.globalCompositeOperation = 'destination-out';
           mCtx.globalAlpha = isFillPenErase ? (activeStroke.opacity ?? 1) : (activeStroke.eraseAlpha ?? 1);
-          if (clipR) blitSubRect(mCtx, activeStroke.previewCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
-          else mCtx.drawImage(activeStroke.previewCanvas, 0, 0);
+          if (clipR) blitSubRect(mCtx, activeStroke.previewCanvas, -ox, clipR.x, clipR.y, clipR.w, clipR.h);
+          else mCtx.drawImage(activeStroke.previewCanvas, -ox, 0);
           mCtx.globalCompositeOperation = 'source-over';
           mCtx.globalAlpha = 1;
           if (clipR) blitSubRect(destCtx, mScratch, 0, clipR.x, clipR.y, clipR.w, clipR.h);
           else destCtx.drawImage(mScratch, 0, 0);
-        } else if (activeStroke && activeStroke.isBubblePen && activeStroke.isMerging && activeStroke.mergeBaseCanvases && activeStroke.layerKey === lyr.id) {
-          for (const slot of layout.slots) {
-            const baseC = activeStroke.mergeBaseCanvases.get(slot.pageIdx) || ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
-            if (clipR) blitSubRect(destCtx, baseC, slot.offsetX, clipR.x, clipR.y, clipR.w, clipR.h);
-            else destCtx.drawImage(baseC, slot.offsetX, 0);
-          }
+        } else if (strokeForThisSlot && activeStroke.isBubblePen && activeStroke.isMerging && activeStroke.mergeBaseCanvases && activeStroke.layerKey === lyr.id) {
+          const baseC = activeStroke.mergeBaseCanvases.get(slot.pageIdx) || ensurePageLayerCanvas(page, lyr.id, preset);
+          if (clipR) blitSubRect(destCtx, baseC, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(baseC, 0, 0);
         } else {
-          for (const slot of layout.slots) {
-            const c = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
-            if (clipR) blitSubRect(destCtx, c, slot.offsetX, clipR.x, clipR.y, clipR.w, clipR.h);
-            else destCtx.drawImage(c, slot.offsetX, 0);
-          }
+          const c = ensurePageLayerCanvas(page, lyr.id, preset);
+          if (clipR) blitSubRect(destCtx, c, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(c, 0, 0);
         }
- 
-        if (activeStroke && activeStroke.isTone && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
+
+        if (strokeForThisSlot && activeStroke.isTone && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
           destCtx.save(); destCtx.globalAlpha = activeStroke.toneCommitAlpha;
-          if (clipR) blitSubRect(destCtx, activeStroke.previewCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
-          else destCtx.drawImage(activeStroke.previewCanvas, 0, 0);
+          if (clipR) blitSubRect(destCtx, activeStroke.previewCanvas, -ox, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(activeStroke.previewCanvas, -ox, 0);
           destCtx.restore();
         }
-        if (activeStroke && activeStroke.isBubblePen && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
-          destCtx.save(); destCtx.globalAlpha = activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, 0, 0); destCtx.restore();
+        if (strokeForThisSlot && activeStroke.isBubblePen && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
+          destCtx.save(); destCtx.globalAlpha = activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, -ox, 0); destCtx.restore();
         }
-        if (activeStroke && activeStroke.isFillPen && activeStroke.fillPenMode !== 'erase' && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
-          destCtx.save(); destCtx.globalAlpha = activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, 0, 0); destCtx.restore();
+        if (strokeForThisSlot && activeStroke.isFillPen && activeStroke.fillPenMode !== 'erase' && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
+          destCtx.save(); destCtx.globalAlpha = activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, -ox, 0); destCtx.restore();
         }
-        if (activeStroke && activeStroke.isAlphaBuffered && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
+        if (strokeForThisSlot && activeStroke.isAlphaBuffered && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
           destCtx.save(); destCtx.globalAlpha = activeStroke.previewCompositeAlpha ?? activeStroke.opacity;
-          if (clipR) blitSubRect(destCtx, activeStroke.previewCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
-          else destCtx.drawImage(activeStroke.previewCanvas, 0, 0);
+          if (clipR) blitSubRect(destCtx, activeStroke.previewCanvas, -ox, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(activeStroke.previewCanvas, -ox, 0);
           destCtx.restore();
         }
-        if (activeStroke && activeStroke.isFuchi && activeStroke.layerKey === lyr.id) {
-          drawFuchiComposite(destCtx, activeStroke, 0, clipR);
+        if (strokeForThisSlot && activeStroke.isFuchi && activeStroke.layerKey === lyr.id) {
+          drawFuchiComposite(destCtx, activeStroke, ox, clipR);
         }
       };
 
       if (lyr.whiteBorder) {
-        const src = getClipScratchCanvas('HALO_SRC', spreadW, spreadH);
+        const src = getClipScratchCanvas('HALO_SRC', w, h);
         const sCtx = src.getContext('2d');
         const wbR = lyr.whiteBorderWidth || 6;
-        if (dirtyRect) {
+        if (localDirtyRect) {
           const pad = Math.ceil(wbR + 2);
           const expanded = {
-            x: Math.max(0, dirtyRect.x - pad),
-            y: Math.max(0, dirtyRect.y - pad),
+            x: Math.max(0, localDirtyRect.x - pad),
+            y: Math.max(0, localDirtyRect.y - pad),
             w: 0, h: 0
           };
-          expanded.w = Math.min(spreadW, dirtyRect.x + dirtyRect.w + pad) - expanded.x;
-          expanded.h = Math.min(spreadH, dirtyRect.y + dirtyRect.h + pad) - expanded.y;
+          expanded.w = Math.min(w, localDirtyRect.x + localDirtyRect.w + pad) - expanded.x;
+          expanded.h = Math.min(h, localDirtyRect.y + localDirtyRect.h + pad) - expanded.y;
           sCtx.clearRect(expanded.x, expanded.y, expanded.w, expanded.h);
           renderDirect(sCtx, expanded);
-          drawCanvasWithWhiteBorderRect(targetCtx, src, 0, wbR, dirtyRect);
+          drawCanvasWithWhiteBorderRect(targetCtx, src, 0, wbR, localDirtyRect);
         } else {
-          sCtx.clearRect(0, 0, spreadW, spreadH);
+          sCtx.clearRect(0, 0, w, h);
           renderDirect(sCtx, null);
           drawCanvasWithWhiteBorder(targetCtx, src, 0, wbR);
         }
       } else {
-        renderDirect(targetCtx, dirtyRect);
+        renderDirect(targetCtx, localDirtyRect);
       }
     }
 
@@ -4374,13 +4473,16 @@
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
       const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
 
-      // Ultra-fast dirty-rectangle partial redraw during active freehand strokes
+      // Ultra-fast dirty-rectangle partial redraw during active freehand strokes (strictly clipped to target page slot)
+      const activeSlot = activeStroke ? layout.slots.find(s => s.pageIdx === activeStroke.targetPageIdx) : null;
       const canPartial = !!(
         activeStroke &&
+        activeSlot &&
         !backingChanged &&
         !activeStroke._needsFullRender &&
         strokeRenderCache &&
         strokeRenderCache.layerId === activeStroke.layerKey &&
+        strokeRenderCache.pageIdx === activeStroke.targetPageIdx &&
         !activeStroke.isFillPen &&
         !activeStroke.isBubblePen &&
         !activeStroke.isStraightLine
@@ -4393,13 +4495,14 @@
         }
         activeStroke._dirty = null;
         const pad = Math.ceil(Math.max(12, 8 / Math.max(0.1, state.view.scale)) + (activeStroke.isFuchi ? (activeStroke.fuchiBorder || 4) + 6 : 0));
-        const dx = Math.max(0, Math.floor(d.minX - pad));
+        const dx = Math.max(activeSlot.offsetX, Math.floor(d.minX - pad));
         const dy = Math.max(0, Math.floor(d.minY - pad));
-        const ex = Math.min(spreadW, Math.ceil(d.maxX + pad));
-        const ey = Math.min(spreadH, Math.ceil(d.maxY + pad));
+        const ex = Math.min(activeSlot.offsetX + activeSlot.w, Math.ceil(d.maxX + pad));
+        const ey = Math.min(activeSlot.h, Math.ceil(d.maxY + pad));
         const dw = ex - dx, dh = ey - dy;
         if (dw <= 0 || dh <= 0) return;
         const dirtyRect = { x: dx, y: dy, w: dw, h: dh };
+        const localDirtyRect = { x: dx - activeSlot.offsetX, y: dy, w: dw, h: dh };
 
         applyWandMaskToPreview(activeStroke, dirtyRect);
 
@@ -4414,11 +4517,13 @@
         stageCtx.clip();
 
         stageCtx.drawImage(strokeRenderCache.belowCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
-        const activeDef = getLayerDef(activeStroke.layerKey);
-        if (activeDef && isLayerEffectivelyVisible(activeDef.id)) {
+        const targetPage = state.project.pages[activeSlot.pageIdx];
+        const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
+        if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
           stageCtx.save();
+          stageCtx.translate(activeSlot.offsetX, 0);
           stageCtx.globalAlpha = activeDef.opacity;
-          drawDrawableLayerWithActiveStroke(stageCtx, activeDef, layout, preset, spreadW, spreadH, dirtyRect);
+          drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, activeSlot, targetPage, preset, localDirtyRect);
           stageCtx.restore();
         }
         stageCtx.drawImage(strokeRenderCache.aboveCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
@@ -4445,17 +4550,20 @@
       stageCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
       stageCtx.fillRect(shadowOff, shadowOff, layout.totalW, layout.totalH);
 
-      if (activeStroke && strokeRenderCache && strokeRenderCache.layerId === activeStroke.layerKey) {
+      if (activeStroke && activeSlot && strokeRenderCache && strokeRenderCache.layerId === activeStroke.layerKey && strokeRenderCache.pageIdx === activeStroke.targetPageIdx) {
         activeStroke._needsFullRender = false;
         activeStroke._dirty = null;
         applyWandMaskToPreview(activeStroke);
         stageCtx.drawImage(strokeRenderCache.belowCanvas, 0, 0);
 
-        const activeDef = getLayerDef(activeStroke.layerKey);
-        if (activeDef && isLayerEffectivelyVisible(activeDef.id)) {
+        const targetPage = state.project.pages[activeSlot.pageIdx];
+        const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
+        if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
           stageCtx.save();
+          stageCtx.beginPath(); stageCtx.rect(activeSlot.offsetX, 0, activeSlot.w, activeSlot.h); stageCtx.clip();
+          stageCtx.translate(activeSlot.offsetX, 0);
           stageCtx.globalAlpha = activeDef.opacity;
-          drawDrawableLayerWithActiveStroke(stageCtx, activeDef, layout, preset, spreadW, spreadH, null);
+          drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, activeSlot, targetPage, preset, null);
           stageCtx.restore();
         }
 
@@ -4469,24 +4577,33 @@
         return;
       }
 
-      for (const slot of layout.slots) {
-        stageCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
-        stageCtx.fillRect(slot.offsetX, 0, slot.w, slot.h);
-      }
-
       if (activeStroke) applyWandMaskToPreview(activeStroke);
-      const defsBottomUp = [...getLayerDefs()].reverse();
       const showGhostMask = state.activeTool === 'panel' && state.tools.panel.mode === 'mask';
 
-      compositeDrawingLayers(stageCtx, defsBottomUp, spreadW, spreadH, (tCtx, lyr) => {
-        if (isPanelsDef(lyr)) {
-          for (const slot of layout.slots) {
-            drawPanelBorders(tCtx, state.project.pages[slot.pageIdx], slot.offsetX, { showGhostMask });
+      // Render EACH page slot 100% independently using its own page.layerDefs
+      for (const slot of layout.slots) {
+        const page = state.project.pages[slot.pageIdx];
+        const pageDefsBottomUp = [...getPageLayerDefs(page)].reverse();
+        stageCtx.save();
+        stageCtx.beginPath();
+        stageCtx.rect(slot.offsetX, 0, slot.w, slot.h);
+        stageCtx.clip();
+        stageCtx.translate(slot.offsetX, 0);
+
+        stageCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
+        stageCtx.fillRect(0, 0, slot.w, slot.h);
+
+        compositeDrawingLayers(stageCtx, pageDefsBottomUp, slot.w, slot.h, (tCtx, lyr) => {
+          if (isPanelsDef(lyr)) {
+            drawPanelBorders(tCtx, page, 0, { showGhostMask });
+            return;
           }
-          return;
-        }
-        drawDrawableLayerWithActiveStroke(tCtx, lyr, layout, preset, spreadW, spreadH);
-      });
+          drawSlotDrawableLayerWithActiveStroke(tCtx, lyr, slot, page, preset, null);
+        });
+        stageCtx.restore();
+      }
+
+      const defsBottomUp = [...getLayerDefs()].reverse();
 
       if (state.wandSelection && state.wandSelection.overlayCanvas) stageCtx.drawImage(state.wandSelection.overlayCanvas, 0, 0);
       if (selectDragState) drawSelectPreviewOverlay(stageCtx, selectDragState, layout);
@@ -4633,9 +4750,9 @@
       ctx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
       ctx.fillRect(offsetX, 0, preset.canvasW, preset.canvasH);
       ctx.save(); ctx.translate(offsetX, 0);
-      compositeDrawingLayers(ctx, [...getLayerDefs()].reverse(), preset.canvasW, preset.canvasH, (tCtx, lyr) => {
+      compositeDrawingLayers(ctx, [...getPageLayerDefs(page)].reverse(), preset.canvasW, preset.canvasH, (tCtx, lyr) => {
         if (isPanelsDef(lyr)) {
-          if (state.layers.panels.visible) drawPanelBorders(tCtx, page, 0);
+          drawPanelBorders(tCtx, page, 0);
           return;
         }
         const src = ensurePageLayerCanvas(page, lyr.id, preset);
@@ -4653,12 +4770,11 @@
       }
     }
 
-    function getThumbRenderSignature(preset = getPreset()) {
-      const defs = getLayerDefs();
+    function getThumbRenderSignature(page = null, preset = getPreset()) {
+      const defs = page ? getPageLayerDefs(page) : getLayerDefs();
       return [
         preset.canvasW, preset.canvasH,
         state.layers.paper.visible ? 1 : 0,
-        state.layers.panels.visible ? 1 : 0,
         state.layers.bubbles.visible ? 1 : 0,
         defs.map(d => `${d.id}:${d.visible ? 1 : 0}:${d.opacity}:${d.blendMode}:${d.clipping ? 1 : 0}:${d.whiteBorder ? 1 : 0}:${d.whiteBorderWidth}`).join('|')
       ].join('#');
@@ -4666,7 +4782,7 @@
 
     function renderPageThumbnailDataURL(page, maxW = 160, forceRefresh = false) {
       const preset = getPreset();
-      const sig = getThumbRenderSignature(preset);
+      const sig = getThumbRenderSignature(page, preset);
       const cached = page && page._thumbCache;
       if (!forceRefresh && cached && cached.sig === sig && cached.maxW >= maxW && cached.url) {
         return cached.url;
@@ -5160,16 +5276,21 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         return;
       }
 
-      const targetKeys = (activeStroke.isEraser && activeStroke.eraserScope === 'all') ? getDrawableLayerDefs().map(l => l.id) : [activeStroke.layerKey];
-      const margin = Math.max(dyn.w1, dyn.w2) + 8;
-      const segMinX = Math.min(p1.x, p2.x) - margin, segMaxX = Math.max(p1.x, p2.x) + margin;
-      for (const slot of layout.slots) {
-        if (segMaxX < slot.offsetX || segMinX > slot.offsetX + slot.w) continue;
-        const page = state.project.pages[slot.pageIdx];
-        const lp1 = { x: p1.x - slot.offsetX, y: p1.y }, lp2 = { x: p2.x - slot.offsetX, y: p2.y };
-        for (const k of targetKeys) {
-          ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, k);
-          drawSegmentOnLayer(ensurePageLayerCanvas(page, k).getContext('2d'), lp1, lp2, activeStroke, dyn);
+      const targetSlot = layout.slots.find(s => s.pageIdx === activeStroke.targetPageIdx) || layout.slots[0];
+      if (targetSlot) {
+        const page = state.project.pages[targetSlot.pageIdx];
+        const targetKeys = (activeStroke.isEraser && activeStroke.eraserScope === 'all')
+          ? getDrawableLayerDefs(state.project, page).map(l => l.id)
+          : [activeStroke.layerKey];
+        const margin = Math.max(dyn.w1, dyn.w2) + 8;
+        const segMinX = Math.min(p1.x, p2.x) - margin, segMaxX = Math.max(p1.x, p2.x) + margin;
+        if (segMaxX >= targetSlot.offsetX && segMinX <= targetSlot.offsetX + targetSlot.w) {
+          const lp1 = { x: p1.x - targetSlot.offsetX, y: p1.y }, lp2 = { x: p2.x - targetSlot.offsetX, y: p2.y };
+          for (const k of targetKeys) {
+            if (!pageHasDrawableLayer(page, k)) continue;
+            ensureLazyUndoSlot(activeStroke.lazyUndo, targetSlot.pageIdx, k);
+            drawSegmentOnLayer(ensurePageLayerCanvas(page, k).getContext('2d'), lp1, lp2, activeStroke, dyn);
+          }
         }
       }
       if (!overrideDyn) { activeStroke.lastTime = now; activeStroke.lastWidth = dyn.w2; activeStroke.distanceAcc = (activeStroke.distanceAcc || 0) + dyn.dist; }
@@ -5222,45 +5343,53 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     function commitToneStroke() {
       if (!activeStroke || !activeStroke.isTone || !activeStroke.previewCanvas) return;
       const layout = getActiveLayout();
-      const targetKey = activeStroke.layerKey || 'tone';
-      for (const slot of layout.slots) {
-        ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, targetKey);
-        const ctx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetKey).getContext('2d');
-        ctx.save(); ctx.globalAlpha = activeStroke.toneCommitAlpha; ctx.drawImage(activeStroke.previewCanvas, -slot.offsetX, 0); ctx.restore();
-      }
+      const slot = layout.slots.find(s => s.pageIdx === activeStroke.targetPageIdx);
+      if (!slot) return;
+      const page = state.project.pages[slot.pageIdx];
+      const targetKey = activeStroke.layerKey;
+      if (!pageHasDrawableLayer(page, targetKey)) return;
+      ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, targetKey);
+      const ctx = ensurePageLayerCanvas(page, targetKey).getContext('2d');
+      ctx.save(); ctx.globalAlpha = activeStroke.toneCommitAlpha; ctx.drawImage(activeStroke.previewCanvas, -slot.offsetX, 0); ctx.restore();
     }
 
     function commitAlphaBufferedStroke() {
       if (!activeStroke || !activeStroke.isAlphaBuffered || !activeStroke.previewCanvas) return;
       const layout = getActiveLayout();
-      for (const slot of layout.slots) {
-        ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, activeStroke.layerKey);
-        const ctx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], activeStroke.layerKey).getContext('2d');
-        ctx.save(); ctx.globalAlpha = activeStroke.previewCompositeAlpha ?? activeStroke.opacity; ctx.drawImage(activeStroke.previewCanvas, -slot.offsetX, 0); ctx.restore();
-      }
+      const slot = layout.slots.find(s => s.pageIdx === activeStroke.targetPageIdx);
+      if (!slot) return;
+      const page = state.project.pages[slot.pageIdx];
+      if (!pageHasDrawableLayer(page, activeStroke.layerKey)) return;
+      ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, activeStroke.layerKey);
+      const ctx = ensurePageLayerCanvas(page, activeStroke.layerKey).getContext('2d');
+      ctx.save(); ctx.globalAlpha = activeStroke.previewCompositeAlpha ?? activeStroke.opacity; ctx.drawImage(activeStroke.previewCanvas, -slot.offsetX, 0); ctx.restore();
     }
 
     function commitMaskedEraserStroke() {
       if (!activeStroke || !activeStroke.isMaskedEraser || !activeStroke.previewCanvas) return;
       const layout = getActiveLayout();
-      const targetKeys = activeStroke.eraserScope === 'all' ? getDrawableLayerDefs().map(l => l.id) : [activeStroke.layerKey];
+      const slot = layout.slots.find(s => s.pageIdx === activeStroke.targetPageIdx);
+      if (!slot) return;
+      const page = state.project.pages[slot.pageIdx];
+      const targetKeys = activeStroke.eraserScope === 'all' ? getDrawableLayerDefs(state.project, page).map(l => l.id) : [activeStroke.layerKey];
       const eraseAlpha = activeStroke.eraseAlpha ?? 1;
-      for (const slot of layout.slots) {
-        for (const k of targetKeys) {
-          ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, k);
-          const ctx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], k).getContext('2d');
-          ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = eraseAlpha; ctx.drawImage(activeStroke.previewCanvas, -slot.offsetX, 0); ctx.restore();
-        }
+      for (const k of targetKeys) {
+        if (!pageHasDrawableLayer(page, k)) continue;
+        ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, k);
+        const ctx = ensurePageLayerCanvas(page, k).getContext('2d');
+        ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = eraseAlpha; ctx.drawImage(activeStroke.previewCanvas, -slot.offsetX, 0); ctx.restore();
       }
     }
 
     function commitFuchiStroke() {
       if (!activeStroke || !activeStroke.isFuchi) return;
       const layout = getActiveLayout();
-      for (const slot of layout.slots) {
-        ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, activeStroke.layerKey);
-        drawFuchiComposite(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], activeStroke.layerKey).getContext('2d'), activeStroke, slot.offsetX);
-      }
+      const slot = layout.slots.find(s => s.pageIdx === activeStroke.targetPageIdx);
+      if (!slot) return;
+      const page = state.project.pages[slot.pageIdx];
+      if (!pageHasDrawableLayer(page, activeStroke.layerKey)) return;
+      ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, activeStroke.layerKey);
+      drawFuchiComposite(ensurePageLayerCanvas(page, activeStroke.layerKey).getContext('2d'), activeStroke, slot.offsetX);
     }
 
     /* ----- Panel Border Non-Destructive Mask Brush (枠線部分消し / 枠線復元) ----- */
@@ -6006,7 +6135,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
     function canMergeWithBubbleSession(stroke, candidateShape, layout) {
       if (!stroke.bubbleMerge || !bubbleMergeSession) return false;
-      if (bubbleMergeSession.layerKey !== stroke.layerKey) return false;
+      if (bubbleMergeSession.layerKey !== stroke.layerKey || bubbleMergeSession.targetPageIdx !== stroke.targetPageIdx) return false;
       const layoutKey = layout.slots.map(s => `${s.pageIdx}:${s.offsetX}`).join('|');
       if (bubbleMergeSession.layoutKey !== layoutKey) return false;
       const pad = Math.max(10, (candidateShape.borderWidth || 4) * 2 + 6);
@@ -7095,10 +7224,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const layoutKey = layout.slots.map(s => `${s.pageIdx}:${s.offsetX}`).join('|');
       const merging = canMergeWithBubbleSession(stroke, shape, layout);
 
+      const targetSlots = layout.slots.filter(s => s.pageIdx === stroke.targetPageIdx);
       if (merging) {
         const allShapes = [...bubbleMergeSession.shapes, shape];
         renderBubbleUnionToCanvas(stroke.previewCanvas, allShapes, stroke.hasWandMask);
-        for (const slot of layout.slots) {
+        for (const slot of targetSlots) {
           ensureLazyUndoSlot(stroke.lazyUndo, slot.pageIdx, stroke.layerKey);
           const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], stroke.layerKey, preset);
           const dCtx = dest.getContext('2d');
@@ -7116,7 +7246,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       } else {
         const baseCanvases = new Map();
         renderBubbleUnionToCanvas(stroke.previewCanvas, [shape], stroke.hasWandMask);
-        for (const slot of layout.slots) {
+        for (const slot of targetSlots) {
           ensureLazyUndoSlot(stroke.lazyUndo, slot.pageIdx, stroke.layerKey);
           const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], stroke.layerKey, preset);
           const copy = createLayerCanvas(dest.width, dest.height);
@@ -7130,7 +7260,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           dCtx.restore();
         }
         bubbleMergeSession = stroke.bubbleMerge
-          ? { layerKey: stroke.layerKey, layoutKey, baseCanvases, shapes: [shape] }
+          ? { layerKey: stroke.layerKey, targetPageIdx: stroke.targetPageIdx, layoutKey, baseCanvases, shapes: [shape] }
           : null;
       }
 
@@ -7229,7 +7359,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const isErase = stroke.fillPenMode === 'erase';
       const op = stroke.opacity ?? 1.0;
 
-      for (const slot of layout.slots) {
+      const slot = layout.slots.find(s => s.pageIdx === stroke.targetPageIdx);
+      if (slot) {
         ensureLazyUndoSlot(stroke.lazyUndo, slot.pageIdx, stroke.layerKey);
         const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], stroke.layerKey, preset).getContext('2d');
         dCtx.save();
@@ -7287,11 +7418,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     function buildSpreadLayerCopies(targetIds, layout, preset = getPreset()) {
       const origSpreads = {};
       let unionBox = null;
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
       for (const lyrId of targetIds) {
         const sp = createLayerCanvas(layout.totalW, layout.totalH);
         const sCtx = sp.getContext('2d');
-        for (const slot of layout.slots) {
-          sCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset), slot.offsetX, 0);
+        if (curSlot) {
+          sCtx.drawImage(ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId, preset), curSlot.offsetX, 0);
         }
         origSpreads[lyrId] = sp;
         unionBox = mergeBBoxes(unionBox, computeCanvasAlphaBBox(sp));
@@ -7311,6 +7443,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
       layerMoveState = {
         pointerId: ev.pointerId,
+        targetPageIdx: state.currentPageIdx,
         targetIds,
         startX: wPt.x,
         startY: wPt.y,
@@ -7406,14 +7539,15 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const layout = getActiveLayout(), preset = getPreset();
         clearBubbleMergeSession();
         pushUndo('レイヤー移動');
-        for (const lyrId of mv.targetIds) {
-          const src = mv.origSpreads[lyrId];
-          if (!src) continue;
-          for (const slot of layout.slots) {
-            const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset);
+        const targetSlot = layout.slots.find(s => s.pageIdx === mv.targetPageIdx) || layout.slots[0];
+        if (targetSlot) {
+          for (const lyrId of mv.targetIds) {
+            const src = mv.origSpreads[lyrId];
+            if (!src) continue;
+            const dest = ensurePageLayerCanvas(state.project.pages[targetSlot.pageIdx], lyrId, preset);
             const dCtx = dest.getContext('2d');
             dCtx.clearRect(0, 0, dest.width, dest.height);
-            dCtx.drawImage(src, mv.dx - slot.offsetX, mv.dy);
+            dCtx.drawImage(src, mv.dx - targetSlot.offsetX, mv.dy);
           }
         }
         scheduleSaveAndThumbs();
@@ -7491,13 +7625,14 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
       clearBubbleMergeSession();
       pushUndo(label);
-      for (const lyrId of targetIds) {
-        const src = origSpreads[lyrId];
-        for (const slot of layout.slots) {
-          const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset);
+      const targetSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (targetSlot) {
+        for (const lyrId of targetIds) {
+          const src = origSpreads[lyrId];
+          const dest = ensurePageLayerCanvas(state.project.pages[targetSlot.pageIdx], lyrId, preset);
           const dCtx = dest.getContext('2d');
           dCtx.clearRect(0, 0, dest.width, dest.height);
-          dCtx.drawImage(src, dx - slot.offsetX, dy);
+          dCtx.drawImage(src, dx - targetSlot.offsetX, dy);
         }
       }
       scheduleSaveAndThumbs();
@@ -7629,20 +7764,21 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       const refCanvas = createLayerCanvas(w, h), refCtx = refCanvas.getContext('2d', { willReadFrequently: true });
       if (cfg.reference === 'layer') {
-        for (const slot of layout.slots) refCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset), slot.offsetX, 0);
+        const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx);
+        if (curSlot) refCtx.drawImage(ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset), curSlot.offsetX, 0);
       } else {
         refCtx.fillStyle = '#ffffff'; refCtx.fillRect(0, 0, w, h);
-        compositeDrawingLayers(refCtx, [...getLayerDefs()].reverse(), w, h, (tCtx, lyr) => {
-          if (isPanelsDef(lyr)) {
-            if (state.layers.panels.visible) for (const slot of layout.slots) drawPanelBorders(tCtx, state.project.pages[slot.pageIdx], slot.offsetX);
-            return;
-          }
-          for (const slot of layout.slots) {
-            const src = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
-            if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, slot.offsetX, lyr.whiteBorderWidth || 6);
-            else tCtx.drawImage(src, slot.offsetX, 0);
-          }
-        });
+        for (const slot of layout.slots) {
+          const pg = state.project.pages[slot.pageIdx];
+          refCtx.save(); refCtx.beginPath(); refCtx.rect(slot.offsetX, 0, slot.w, slot.h); refCtx.clip(); refCtx.translate(slot.offsetX, 0);
+          compositeDrawingLayers(refCtx, [...getPageLayerDefs(pg)].reverse(), slot.w, slot.h, (tCtx, lyr) => {
+            if (isPanelsDef(lyr)) { drawPanelBorders(tCtx, pg, 0); return; }
+            const src = ensurePageLayerCanvas(pg, lyr.id, preset);
+            if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, 0, lyr.whiteBorderWidth || 6);
+            else tCtx.drawImage(src, 0, 0);
+          });
+          refCtx.restore();
+        }
       }
 
       const refData = refCtx.getImageData(0, 0, w, h).data, startOff = (sy * w + sx) * 4;
@@ -7699,9 +7835,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       pushUndo(isErase ? '透過塗りつぶし' : '塗りつぶし');
-      for (const slot of layout.slots) {
-        const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset).getContext('2d');
-        dCtx.save(); dCtx.globalCompositeOperation = isErase ? 'destination-out' : 'source-over'; dCtx.drawImage(fillCanvas, bx0 - slot.offsetX, by0); dCtx.restore();
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        const dCtx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset).getContext('2d');
+        dCtx.save(); dCtx.globalCompositeOperation = isErase ? 'destination-out' : 'source-over'; dCtx.drawImage(fillCanvas, bx0 - curSlot.offsetX, by0); dCtx.restore();
       }
       scheduleSaveAndThumbs(); requestRender();
     }
@@ -7973,12 +8110,13 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       clearBubbleMergeSession();
       pushUndo(`グラデーション (${labelStyle})`);
       const op = Math.max(0.05, Math.min(1, cfg.opacity ?? 0.85));
-      for (const slot of layout.slots) {
-        const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset);
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        const dest = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset);
         const dCtx = dest.getContext('2d');
         dCtx.save();
         dCtx.globalAlpha = op;
-        dCtx.drawImage(temp, -slot.offsetX, 0);
+        dCtx.drawImage(temp, -curSlot.offsetX, 0);
         dCtx.restore();
       }
       scheduleSaveAndThumbs();
@@ -8226,9 +8364,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       pushUndo(`図形描画 (${getShapeTypeLabel(cfg.type)})`);
-      for (const slot of layout.slots) {
-        const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset);
-        dest.getContext('2d').drawImage(temp, -slot.offsetX, 0);
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        const dest = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset);
+        dest.getContext('2d').drawImage(temp, -curSlot.offsetX, 0);
       }
       scheduleSaveAndThumbs();
       requestRender();
@@ -8271,22 +8410,25 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (cfg.reference === 'layer') {
         const refIds = getScopeDrawableLayerIds('active', '自動選択');
         if (!refIds.length) return null;
-        for (const lyrId of refIds) {
-          for (const slot of layout.slots) refCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset), slot.offsetX, 0);
+        const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx);
+        if (curSlot) {
+          for (const lyrId of refIds) {
+            refCtx.drawImage(ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId, preset), curSlot.offsetX, 0);
+          }
         }
       } else {
         refCtx.fillStyle = '#ffffff'; refCtx.fillRect(0, 0, w, h);
-        compositeDrawingLayers(refCtx, [...getLayerDefs()].reverse(), w, h, (tCtx, lyr) => {
-          if (isPanelsDef(lyr)) {
-            if (state.layers.panels.visible) for (const slot of layout.slots) drawPanelBorders(tCtx, state.project.pages[slot.pageIdx], slot.offsetX);
-            return;
-          }
-          for (const slot of layout.slots) {
-            const src = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
-            if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, slot.offsetX, lyr.whiteBorderWidth || 6);
-            else tCtx.drawImage(src, slot.offsetX, 0);
-          }
-        });
+        for (const slot of layout.slots) {
+          const pg = state.project.pages[slot.pageIdx];
+          refCtx.save(); refCtx.beginPath(); refCtx.rect(slot.offsetX, 0, slot.w, slot.h); refCtx.clip(); refCtx.translate(slot.offsetX, 0);
+          compositeDrawingLayers(refCtx, [...getPageLayerDefs(pg)].reverse(), slot.w, slot.h, (tCtx, lyr) => {
+            if (isPanelsDef(lyr)) { drawPanelBorders(tCtx, pg, 0); return; }
+            const src = ensurePageLayerCanvas(pg, lyr.id, preset);
+            if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, 0, lyr.whiteBorderWidth || 6);
+            else tCtx.drawImage(src, 0, 0);
+          });
+          refCtx.restore();
+        }
       }
       const refData = refCtx.getImageData(0, 0, w, h).data, startOff = (sy * w + sx) * 4;
       const tr = refData[startOff], tg = refData[startOff + 1], tb = refData[startOff + 2], ta = refData[startOff + 3];
@@ -8382,8 +8524,13 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     function fillWandSelectionWithTone(selObj = state.wandSelection) {
       if (!state.project || !selObj || !selObj.maskCanvas) return;
       const layout = getActiveLayout(), preset = getPreset(), tone = state.tools.tone;
+      const curPage = getCurrentPage();
       const activeDef = getLayerDef(state.activeLayer);
-      const targetLayerId = (state.tools.wand.toneTarget === 'active' && isDrawableLayerDef(activeDef)) ? state.activeLayer : 'tone';
+      const hasToneLayer = pageHasDrawableLayer(curPage, 'tone');
+      const targetLayerId = (state.tools.wand.toneTarget === 'active' && isDrawableLayerDef(activeDef))
+        ? state.activeLayer
+        : (hasToneLayer ? 'tone' : (isDrawableLayerDef(activeDef) ? activeDef.id : getDrawableLayerDefs()[0]?.id));
+      if (!targetLayerId) return;
       ensureLayerAndParentVisible(targetLayerId);
       const temp = createLayerCanvas(selObj.w, selObj.h), tCtx = temp.getContext('2d');
       tCtx.fillStyle = getToneFillStyle(tCtx, layout); tCtx.fillRect(0, 0, selObj.w, selObj.h);
@@ -8391,9 +8538,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const commitAlpha = (tone.pattern === 'flat') ? tone.density : (tone.toneAlpha ?? 0.95);
       const patLabel = getTonePatternLabel(tone.pattern);
       pushUndo(`選択範囲トーン貼り (${patLabel})`);
-      for (const slot of layout.slots) {
-        const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset).getContext('2d');
-        dCtx.save(); dCtx.globalAlpha = commitAlpha; dCtx.drawImage(temp, -slot.offsetX, 0); dCtx.restore();
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        const dCtx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset).getContext('2d');
+        dCtx.save(); dCtx.globalAlpha = commitAlpha; dCtx.drawImage(temp, -curSlot.offsetX, 0); dCtx.restore();
       }
       scheduleSaveAndThumbs(); requestRender();
       showToast(`選択範囲にトーン（${patLabel}）を貼りました`, 1400);
@@ -8413,9 +8561,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       tCtx.drawImage(selObj.maskCanvas, 0, 0); tCtx.globalCompositeOperation = 'source-in';
       tCtx.fillStyle = state.tools.fill.color || '#111827'; tCtx.fillRect(0, 0, selObj.w, selObj.h);
       pushUndo('選択範囲塗りつぶし');
-      for (const slot of layout.slots) {
-        const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset).getContext('2d');
-        dCtx.save(); dCtx.globalAlpha = state.tools.fill.opacity ?? 1.0; dCtx.drawImage(temp, -slot.offsetX, 0); dCtx.restore();
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        const dCtx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset).getContext('2d');
+        dCtx.save(); dCtx.globalAlpha = state.tools.fill.opacity ?? 1.0; dCtx.drawImage(temp, -curSlot.offsetX, 0); dCtx.restore();
       }
       scheduleSaveAndThumbs(); requestRender();
       showToast('選択範囲を塗りつぶしました', 1300);
@@ -8427,10 +8576,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const targetIds = getScopeDrawableLayerIds(state.tools.wand.scope || 'active', '消去');
       if (!targetIds.length) return;
       pushUndo('選択範囲消去');
-      for (const slot of layout.slots) {
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
         for (const lyrId of targetIds) {
-          const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset).getContext('2d');
-          dCtx.save(); dCtx.globalCompositeOperation = 'destination-out'; dCtx.drawImage(selObj.maskCanvas, -slot.offsetX, 0); dCtx.restore();
+          const dCtx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId, preset).getContext('2d');
+          dCtx.save(); dCtx.globalCompositeOperation = 'destination-out'; dCtx.drawImage(selObj.maskCanvas, -curSlot.offsetX, 0); dCtx.restore();
         }
       }
       scheduleSaveAndThumbs(); requestRender();
@@ -8779,8 +8929,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       clearBubbleMergeSession();
       pushUndo('選択範囲の境界線描画');
-      for (const slot of layout.slots) {
-        ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset).getContext('2d').drawImage(out, -slot.offsetX, 0);
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset).getContext('2d').drawImage(out, -curSlot.offsetX, 0);
       }
       scheduleSaveAndThumbs(); requestRender();
       showToast(`選択範囲に境界線（${sw}px）を描画しました`, 1400);
@@ -8960,11 +9111,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const targetIds = getScopeDrawableLayerIds(scope, '消去');
       if (!targetIds.length) { state.lasso = null; updatePolyBar(); requestRender(); return; }
       pushUndo(eraseArea === 'outside' ? `${getSelectionShapeLabel()}外側消去` : `${getSelectionShapeLabel()}消去`);
-      for (const slot of layout.slots) {
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
         for (const lyrId of targetIds) {
-          const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId).getContext('2d');
+          const dCtx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId).getContext('2d');
           dCtx.save(); dCtx.globalCompositeOperation = eraseArea === 'outside' ? 'destination-in' : 'destination-out';
-          dCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? dCtx.moveTo(p.x - slot.offsetX, p.y) : dCtx.lineTo(p.x - slot.offsetX, p.y));
+          dCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? dCtx.moveTo(p.x - curSlot.offsetX, p.y) : dCtx.lineTo(p.x - curSlot.offsetX, p.y));
           dCtx.closePath(); dCtx.fill(); dCtx.restore();
         }
       }
@@ -8980,8 +9132,13 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (!state.project || !Array.isArray(points) || points.length < 3) { state.lasso = null; updatePolyBar(); requestRender(); return; }
       const layout = getActiveLayout(), preset = getPreset(), tone = state.tools.tone;
       const area = forceInside ? 'inside' : (state.tools.lasso.toneArea || 'inside');
+      const curPage = getCurrentPage();
       const activeDef = getLayerDef(state.activeLayer);
-      const targetLayerId = (state.tools.lasso.toneTarget === 'active' && isDrawableLayerDef(activeDef)) ? state.activeLayer : 'tone';
+      const hasToneLayer = pageHasDrawableLayer(curPage, 'tone');
+      const targetLayerId = (state.tools.lasso.toneTarget === 'active' && isDrawableLayerDef(activeDef))
+        ? state.activeLayer
+        : (hasToneLayer ? 'tone' : (isDrawableLayerDef(activeDef) ? activeDef.id : getDrawableLayerDefs()[0]?.id));
+      if (!targetLayerId) { state.lasso = null; updatePolyBar(); requestRender(); return; }
       ensureLayerAndParentVisible(targetLayerId);
       const temp = createLayerCanvas(layout.totalW, layout.totalH), tCtx = temp.getContext('2d');
       tCtx.save(); tCtx.fillStyle = getToneFillStyle(tCtx, layout);
@@ -8995,9 +9152,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const commitAlpha = (tone.pattern === 'flat') ? tone.density : (tone.toneAlpha ?? 0.95);
       const patLabel = getTonePatternLabel(tone.pattern);
       pushUndo(area === 'outside' ? `選択外側トーン貼り (${patLabel})` : `選択範囲トーン貼り (${patLabel})`);
-      for (const slot of layout.slots) {
-        const dCtx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset).getContext('2d');
-        dCtx.save(); dCtx.globalAlpha = commitAlpha; dCtx.drawImage(temp, -slot.offsetX, 0); dCtx.restore();
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        const dCtx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], targetLayerId, preset).getContext('2d');
+        dCtx.save(); dCtx.globalAlpha = commitAlpha; dCtx.drawImage(temp, -curSlot.offsetX, 0); dCtx.restore();
       }
       state.lasso = null; updatePolyBar(); scheduleSaveAndThumbs(); requestRender();
       showToast(`選択範囲${area === 'outside' ? 'の外側' : ''}にトーン（${patLabel}）を貼りました`, 1500);
@@ -9749,15 +9907,16 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const w = Math.max(4, Math.ceil(maxX - minX)), h = Math.max(4, Math.ceil(maxY - minY)), layout = getActiveLayout();
       pushUndo(`${getSelectionShapeLabel()}変形`);
       const layerSnips = {};
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
       for (const lyrId of targetIds) {
         const snip = createLayerCanvas(w, h), sCtx = snip.getContext('2d');
         sCtx.save(); sCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? sCtx.moveTo(p.x - minX, p.y - minY) : sCtx.lineTo(p.x - minX, p.y - minY)); sCtx.closePath(); sCtx.clip();
-        for (const slot of layout.slots) {
-          const src = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId);
-          sCtx.drawImage(src, slot.offsetX - minX, -minY);
+        if (curSlot) {
+          const src = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId);
+          sCtx.drawImage(src, curSlot.offsetX - minX, -minY);
           const dCtx = src.getContext('2d');
           dCtx.save(); dCtx.globalCompositeOperation = 'destination-out';
-          dCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? dCtx.moveTo(p.x - slot.offsetX, p.y) : dCtx.lineTo(p.x - slot.offsetX, p.y)); dCtx.closePath(); dCtx.fill(); dCtx.restore();
+          dCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? dCtx.moveTo(p.x - curSlot.offsetX, p.y) : dCtx.lineTo(p.x - curSlot.offsetX, p.y)); dCtx.closePath(); dCtx.fill(); dCtx.restore();
         }
         sCtx.restore(); layerSnips[lyrId] = snip;
       }
@@ -9776,18 +9935,17 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (!state.lasso || state.lasso.mode !== 'transform') return;
       const L = state.lasso, layout = getActiveLayout(), ids = L.layerIds || Object.keys(L.layerSnips || {});
       const isQuad = (L.transformMode === 'perspective' || L.transformMode === 'free') && Array.isArray(L.quad);
-      for (const lyrId of ids) {
-        const snip = L.layerSnips[lyrId]; if (!snip) continue;
-        if (isQuad) {
-          const warped = warpCanvasByHomography(snip, L.quad, L.flipX, L.flipY, layout.totalW, layout.totalH);
-          if (!warped) continue;
-          for (const slot of layout.slots) {
-            ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId).getContext('2d').drawImage(warped.canvas, warped.minX - slot.offsetX, warped.minY);
-          }
-        } else {
-          for (const slot of layout.slots) {
-            const ctx = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId).getContext('2d');
-            ctx.save(); ctx.translate(L.cx - slot.offsetX, L.cy); ctx.rotate(L.rotation); ctx.scale((L.flipX ? -1 : 1) * L.scaleX, (L.flipY ? -1 : 1) * L.scaleY);
+      const curSlot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
+      if (curSlot) {
+        for (const lyrId of ids) {
+          const snip = L.layerSnips[lyrId]; if (!snip) continue;
+          if (isQuad) {
+            const warped = warpCanvasByHomography(snip, L.quad, L.flipX, L.flipY, layout.totalW, layout.totalH);
+            if (!warped) continue;
+            ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId).getContext('2d').drawImage(warped.canvas, warped.minX - curSlot.offsetX, warped.minY);
+          } else {
+            const ctx = ensurePageLayerCanvas(state.project.pages[curSlot.pageIdx], lyrId).getContext('2d');
+            ctx.save(); ctx.translate(L.cx - curSlot.offsetX, L.cy); ctx.rotate(L.rotation); ctx.scale((L.flipX ? -1 : 1) * L.scaleX, (L.flipY ? -1 : 1) * L.scaleY);
             ctx.drawImage(snip, -L.w / 2, -L.h / 2); ctx.restore();
           }
         }
@@ -9932,6 +10090,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if ((tool === 'tone' || (tool === 'lasso' && state.tools.lasso.mode === 'tone') || (tool === 'wand' && state.tools.wand.action === 'tone')) && state.tools.tone.pattern === 'focus' && (state.tools.tone.pickFocus || ev.altKey)) {
         state.tools.tone.focusCenter = { x: wPt.x, y: wPt.y }; state.tools.tone.pickFocus = false;
         renderToolOptionsBar(); requestRender(); showToast('集中スピードの中心点を設定しました', 1300); return;
+      }
+
+      // Auto-switch active page when clicking/drawing on the partner page in spread view
+      if (tool !== 'hand' && tool !== 'rotate' && tool !== 'eyedropper' && !(state.lasso && state.lasso.mode === 'transform')) {
+        autoSwitchActivePageAtWorld(wPt);
       }
 
       if (tool === 'wand') { performMagicWandClick(wPt, { shiftKey: ev.shiftKey, altKey: ev.altKey }); return; }
@@ -10288,7 +10451,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const isToneErase = (!isStylusEraser && tool === 'tone' && state.tools.tone.mode === 'erase');
       const isEraser = (tool === 'eraser' || isToneErase || isStylusEraser);
       const eraserScope = isToneErase ? 'active' : state.tools.eraser.scope;
-      let layerKey = isToneErase ? 'tone' : state.activeLayer;
+      const strokePage = getCurrentPage();
+      let layerKey = (isToneErase && pageHasDrawableLayer(strokePage, 'tone')) ? 'tone' : state.activeLayer;
 
       if (!(isEraser && eraserScope === 'all')) {
         const targetDef = getLayerDef(layerKey);
@@ -10322,7 +10486,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const toneCommitAlpha = (state.tools.tone.pattern === 'flat') ? state.tools.tone.density : (state.tools.tone.toneAlpha ?? 0.95);
       const now = performance.now();
 
-      strokeRenderCache = !(isEraser && eraserScope === 'all') ? buildStrokeRenderCache(layerKey) : null;
+      const targetPageIdx = state.currentPageIdx;
+      strokeRenderCache = !(isEraser && eraserScope === 'all') ? buildStrokeRenderCache(layerKey, targetPageIdx) : null;
       const initPressure = (isPen && ev.pressure > 0.001) ? ev.pressure : 0.5;
       const isStraightLine = (!isBubblePen && !isFillPen && state.snapMode === 'line');
       let initWorldPt = wPt;
@@ -10332,7 +10497,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
       const fillPenMode = state.tools.pen.fillPenMode || 'color';
       activeStroke = {
-        pointerId: ev.pointerId, tool, penPreset, layerKey, isEraser, isMaskedEraser, eraseAlpha,
+        pointerId: ev.pointerId, targetPageIdx, tool, penPreset, layerKey, isEraser, isMaskedEraser, eraseAlpha,
         isTone: isToneDraw, isAlphaBuffered, previewCompositeAlpha: (isPencil && hasWandMask) ? 1.0 : strokeOpacity,
         isFuchi, isPencil, isAirbrush, isBubblePen, isFillPen, hasWandMask, maskDirty: false, isStraightLine, lineEndPt: initWorldPt, eraserScope,
         lazyUndo: createLazyStrokeUndo(
@@ -11361,27 +11526,35 @@ stageCanvas.addEventListener('pointerleave', () => {
       }
       if (tool !== 'panel') clearSelectedPanel();
       state.activeTool = tool;
+      const curPage = getCurrentPage();
       const curDef = getLayerDef(state.activeLayer);
       const isCustomLayer = curDef && isDrawableLayerDef(curDef) && !curDef.builtin;
+      const firstDrawableId = getDrawableLayerDefs()[0]?.id || state.activeLayer;
+      const hasPen = pageHasDrawableLayer(curPage, 'pen');
+      const hasDraft = pageHasDrawableLayer(curPage, 'draft');
+      const hasTone = pageHasDrawableLayer(curPage, 'tone');
+
       if (tool === 'tone') {
-        state.activeLayer = 'tone';
+        if (hasTone) state.activeLayer = 'tone';
+        else if (!isDrawableLayerDef(curDef)) state.activeLayer = firstDrawableId;
       } else if (curDef && isPanelsDef(curDef)) {
         if (tool === 'pen' || tool === 'draft' || tool === 'fill' || tool === 'gradient' || tool === 'shape' || tool === 'eraser' || tool === 'move') {
           const above = getDrawableLayerDefs().find(l => isItemAbovePanels(l));
-          if (tool === 'draft') state.activeLayer = 'draft';
-          else state.activeLayer = above ? above.id : 'pen';
+          if (tool === 'draft' && hasDraft) state.activeLayer = 'draft';
+          else state.activeLayer = above ? above.id : (hasPen ? 'pen' : firstDrawableId);
         }
       } else if (curDef && isFolderDef(curDef)) {
         if (tool === 'pen' || tool === 'draft' || tool === 'fill' || tool === 'gradient' || tool === 'shape') {
           const kids = getFolderChildren(curDef.id);
           if (kids.length) state.activeLayer = kids[0].id;
-          else if (tool === 'draft') state.activeLayer = 'draft';
-          else state.activeLayer = 'pen';
+          else if (tool === 'draft' && hasDraft) state.activeLayer = 'draft';
+          else state.activeLayer = hasPen ? 'pen' : firstDrawableId;
         }
       } else if (!isCustomLayer) {
-        if (tool === 'pen') state.activeLayer = 'pen';
-        else if (tool === 'draft') state.activeLayer = 'draft';
+        if (tool === 'pen' && hasPen) state.activeLayer = 'pen';
+        else if (tool === 'draft' && hasDraft) state.activeLayer = 'draft';
       }
+      if (curPage) curPage.activeLayer = state.activeLayer;
       $$('.tool-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tool === tool));
       updateCanvasCursor(); updateViewportHUD(); renderToolOptionsBar(); renderLayersPanel(); syncBrushDockUI(); requestRender();
     }
@@ -13015,15 +13188,18 @@ stageCanvas.addEventListener('pointerleave', () => {
         clipping: false,
         whiteBorder: true,
         whiteBorderWidth: 6,
-        builtin: false,
-        ownerPageId: getCurrentPageId()
+        builtin: false
       };
       const insertIdx = panelsIdx >= 0 ? panelsIdx : 0;
       defs.splice(insertIdx, 0, newLayer);
       normalizeLayerDefs(defs);
 
+      const curPage = getCurrentPage();
       const preset = getPreset();
-      state.project.pages.forEach(pg => ensurePageLayerCanvas(pg, newLayer.id, preset));
+      if (curPage) {
+        ensurePageLayerCanvas(curPage, newLayer.id, preset);
+        curPage.activeLayer = newLayer.id;
+      }
       state.activeLayer = newLayer.id;
       if (state.activeTool === 'panel' || state.activeTool === 'tone' || state.activeTool === 'hand') {
         selectTool('pen');
@@ -13086,8 +13262,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         clipping: false,
         whiteBorder: false,
         whiteBorderWidth: 6,
-        builtin: false,
-        ownerPageId: getCurrentPageId()
+        builtin: false
       };
 
       if (activeItem && isFolderDef(activeItem)) {
@@ -13100,8 +13275,12 @@ stageCanvas.addEventListener('pointerleave', () => {
       }
 
       normalizeLayerDefs(defs);
+      const curPage = getCurrentPage();
       const preset = getPreset();
-      state.project.pages.forEach(pg => ensurePageLayerCanvas(pg, newLayer.id, preset));
+      if (curPage) {
+        ensurePageLayerCanvas(curPage, newLayer.id, preset);
+        curPage.activeLayer = newLayer.id;
+      }
       state.activeLayer = newLayer.id;
       if (state.activeTool === 'tone') selectTool('pen');
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
@@ -13124,8 +13303,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         clipping: false,
         collapsed: false,
         whiteBorder: false,
-        builtin: false,
-        ownerPageId: getCurrentPageId()
+        builtin: false
       };
 
       const validChildIds = Array.from(new Set(childIds)).filter(id => {
@@ -13254,43 +13432,48 @@ stageCanvas.addEventListener('pointerleave', () => {
     }
 
     function deleteLayerFolder(folderId) {
-      const defs = getLayerDefs();
+      const curPage = getCurrentPage();
+      if (!curPage) return;
+      const defs = getPageLayerDefs(curPage);
       const folderIdx = defs.findIndex(d => d.id === folderId && isFolderDef(d));
       if (folderIdx < 0) return;
       const folder = defs[folderIdx];
       const children = defs.filter(d => isDrawableLayerDef(d) && d.parentId === folderId);
-      const rescuedBuiltins = [];
-      const deletedCustomIds = [];
+      const allDrawables = defs.filter(d => isDrawableLayerDef(d));
+      const outsideDrawables = allDrawables.filter(d => d.parentId !== folderId);
 
-      children.forEach(c => {
-        if (c.builtin) {
+      pushUndo(`フォルダ削除 (${folder.label})`);
+
+      const rescued = [];
+      const deletedIds = [];
+      children.forEach((c, idx) => {
+        if (outsideDrawables.length === 0 && idx === children.length - 1) {
           c.parentId = null;
-          rescuedBuiltins.push(c);
+          c.clipping = false;
+          rescued.push(c);
         } else {
-          deletedCustomIds.push(c.id);
+          deletedIds.push(c.id);
         }
       });
 
-      const delSet = new Set([folderId, ...deletedCustomIds]);
+      const delSet = new Set([folderId, ...deletedIds]);
       const next = defs.filter(d => !delSet.has(d.id));
       defs.length = 0;
       next.forEach(d => defs.push(d));
       normalizeLayerDefs(defs);
 
-      if (deletedCustomIds.length) {
-        state.project.pages.forEach(pg => {
-          if (pg.canvases) deletedCustomIds.forEach(id => delete pg.canvases[id]);
-        });
-        state.undoStack = []; state.redoStack = []; updateUndoButtons();
+      if (curPage.canvases && deletedIds.length) {
+        deletedIds.forEach(id => delete curPage.canvases[id]);
       }
       if (delSet.has(state.activeLayer)) {
-        state.activeLayer = rescuedBuiltins[0]?.id || getDrawableLayerDefs()[0]?.id || 'pen';
+        state.activeLayer = rescued[0]?.id || getDrawableLayerDefs(state.project, curPage)[0]?.id || 'pen';
+        curPage.activeLayer = state.activeLayer;
       }
-      updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
-      if (rescuedBuiltins.length) {
-        showToast(`「${folder.label}」を削除しました（基本レイヤーは外へ退避）`, 2000);
+      updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender();
+      if (rescued.length) {
+        showToast(`「${folder.label}」を削除しました（最低1枚の描画レイヤーは退避）`, 2000);
       } else {
-        showToast(`フォルダ「${folder.label}」を削除しました`, 1600);
+        showToast(`P${state.currentPageIdx + 1} のフォルダ「${folder.label}」を削除しました`, 1600);
       }
     }
 
@@ -13305,6 +13488,10 @@ stageCanvas.addEventListener('pointerleave', () => {
         const c = ensurePageLayerCanvas(page, lyr.id);
         c.getContext('2d').clearRect(0, 0, c.width, c.height);
       });
+      invalidateLayerPixelCache();
+      assignMissingLayerOwners();
+      renderLayersPanel();
+      updateViewportHUD();
       scheduleSaveAndThumbs(); requestRender();
       showToast(`フォルダ内の ${kids.length}レイヤーをクリアしました`, 1500);
     }
@@ -13314,11 +13501,8 @@ stageCanvas.addEventListener('pointerleave', () => {
       const item = defs.find(d => d.id === itemId);
       if (!item) return;
 
-      const scope = getLayerPanelScope();
-      const parentVisible = !!(item.parentId && isLayerDefVisibleInScope(getParentFolderDef(item), scope, state.project, defs));
-
-      if (isDrawableLayerDef(item) && item.parentId && parentVisible) {
-        const siblings = defs.filter(d => isDrawableLayerDef(d) && d.parentId === item.parentId && isLayerDefVisibleInScope(d, scope, state.project, defs));
+      if (isDrawableLayerDef(item) && item.parentId) {
+        const siblings = defs.filter(d => isDrawableLayerDef(d) && d.parentId === item.parentId);
         const sIdx = siblings.indexOf(item);
         const targetIdx = sIdx + delta;
         if (targetIdx >= 0 && targetIdx < siblings.length) {
@@ -13344,21 +13528,12 @@ stageCanvas.addEventListener('pointerleave', () => {
           defs.splice(Math.min(defs.length, pIdx + 1 + restKids), 0, item);
         }
       } else {
-        if (isDrawableLayerDef(item) && item.parentId && !parentVisible) {
-          item.parentId = null;
-          item.clipping = false;
-        }
         const roots = getRootItems(defs);
-        const visibleRoots = roots.filter(r => isLayerDefVisibleInScope(r, scope, state.project, defs));
-        const vrIdx = visibleRoots.indexOf(item);
-        const targetVrIdx = vrIdx + delta;
-        if (vrIdx < 0 || targetVrIdx < 0 || targetVrIdx >= visibleRoots.length) return;
-        const targetRoot = visibleRoots[targetVrIdx];
-
         const rIdx = roots.indexOf(item);
+        const targetRIdx = rIdx + delta;
+        if (rIdx < 0 || targetRIdx < 0 || targetRIdx >= roots.length) return;
         const [movedRoot] = roots.splice(rIdx, 1);
-        const tRootIdx = roots.indexOf(targetRoot);
-        roots.splice(delta < 0 ? tRootIdx : tRootIdx + 1, 0, movedRoot);
+        roots.splice(targetRIdx, 0, movedRoot);
 
         const rebuilt = [];
         for (const r of roots) {
@@ -13451,18 +13626,35 @@ stageCanvas.addEventListener('pointerleave', () => {
       clearBubbleMergeSession();
       pushUndo('レイヤークリア');
       const c = ensurePageLayerCanvas(page, layerId); c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      invalidateLayerPixelCache(c);
+      assignMissingLayerOwners();
+      renderLayersPanel();
+      updateViewportHUD();
       scheduleSaveAndThumbs(); requestRender();
     }
 
     function deleteCustomLayer(layerId) {
-      const defs = getLayerDefs(), idx = defs.findIndex(l => l.id === layerId);
-      if (idx < 0 || defs[idx].builtin || !isDrawableLayerDef(defs[idx])) return;
+      const curPage = getCurrentPage();
+      if (!curPage) return;
+      const defs = getPageLayerDefs(curPage);
+      const idx = defs.findIndex(l => l.id === layerId);
+      if (idx < 0 || !isDrawableLayerDef(defs[idx])) return;
+      const drawables = defs.filter(l => isDrawableLayerDef(l));
+      if (drawables.length <= 1) {
+        showToast('このページには最低1枚の描画レイヤーが必要です', 1800);
+        return;
+      }
+      const removedLabel = defs[idx].label;
+      pushUndo(`レイヤー削除 (${removedLabel})`);
       defs.splice(idx, 1);
       normalizeLayerDefs(defs);
-      state.project.pages.forEach(pg => { if (pg.canvases) delete pg.canvases[layerId]; });
-      if (state.activeLayer === layerId) state.activeLayer = getDrawableLayerDefs()[0]?.id || 'pen';
-      state.undoStack = []; state.redoStack = []; updateUndoButtons();
-      updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
+      if (curPage.canvases) delete curPage.canvases[layerId];
+      if (state.activeLayer === layerId) {
+        state.activeLayer = getDrawableLayerDefs(state.project, curPage)[0]?.id || 'pen';
+        curPage.activeLayer = state.activeLayer;
+      }
+      updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender();
+      showToast(`P${state.currentPageIdx + 1} の「${removedLabel}」を削除しました`, 1500);
     }
 
     function setBatchGroupMode(enabled) {
@@ -13488,49 +13680,34 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (commitBtn) commitBtn.disabled = count === 0;
     }
 
-    function renderLayerScopeBar(scope, hiddenCount) {
+    function renderLayerScopeBar(curPage, drawableCount) {
       const bar = $('#layer-scope-bar');
-      if (!bar || !state.project) return;
-      const mode = scope.mode;
-      const isSpread = scope.isSpreadView;
+      if (!bar || !state.project || !curPage) return;
+      const layout = getActiveLayout();
+      const slots = Array.isArray(layout.slots) ? layout.slots : [];
+      const isSpread = slots.length === 2;
+      const curIdx = state.currentPageIdx;
+      const leftIdx = isSpread ? slots[0].pageIdx : -1;
+      const rightIdx = isSpread ? slots[1].pageIdx : -1;
 
-      const btnCls = (active) => active
-        ? 'px-2 py-0.5 rounded-md bg-sky-600 text-white font-bold transition'
-        : 'px-2 py-0.5 rounded-md text-slate-400 hover:text-slate-200 transition';
-
-      const statusText = mode === 'all'
-        ? '📚 全ページのレイヤーを表示中'
-        : (hiddenCount > 0
-          ? `📄 ${scope.label}のみ（他P ${hiddenCount}件非表示）`
-          : `📄 ${scope.label}のレイヤー`);
-
-      const statusCls = mode === 'all' ? 'text-amber-200 font-semibold truncate' : 'text-sky-200 font-semibold truncate';
-
-      const spreadQuickHtml = (isSpread && mode === 'page' && scope.leftIdx >= 0 && scope.rightIdx >= 0) ? `
+      const spreadSwitchHtml = (isSpread && leftIdx >= 0 && rightIdx >= 0) ? `
         <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-[#2c2c36]">
-          <span class="text-[9px] text-slate-400 shrink-0">表示中の見開き:</span>
+          <span class="text-[9px] text-slate-400 shrink-0">見開きの編集対象:</span>
           <div class="flex items-center gap-1 flex-1 justify-end">
-            <button type="button" data-sp-pg="${scope.leftIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${scope.curIdx === scope.leftIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${scope.leftIdx + 1}（左）</button>
-            <button type="button" data-sp-pg="${scope.rightIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${scope.curIdx === scope.rightIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${scope.rightIdx + 1}（右）</button>
+            <button type="button" data-sp-pg="${leftIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${curIdx === leftIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${leftIdx + 1}（左）</button>
+            <button type="button" data-sp-pg="${rightIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${curIdx === rightIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${rightIdx + 1}（右）</button>
           </div>
         </div>
       ` : '';
 
       bar.innerHTML = `
         <div class="flex items-center justify-between gap-1.5">
-          <span class="${statusCls}" title="${escapeAttr(statusText)}">${statusText}</span>
-          <div class="flex items-center gap-0.5 bg-[#121217] border border-[#34343e] rounded-lg p-0.5 shrink-0">
-            <button type="button" data-lsc="page" class="${btnCls(mode === 'page')}" title="選択中の1ページ分のレイヤー・フォルダのみ表示（見開き表示でも他ページは非表示）">単P</button>
-            ${isSpread ? `<button type="button" data-lsc="spread" class="${btnCls(mode === 'spread')}" title="見開き2ページ分のレイヤー・フォルダをまとめて表示">見開き</button>` : ''}
-            <button type="button" data-lsc="all" class="${btnCls(mode === 'all')}" title="プロジェクト内すべてのページのレイヤー・フォルダを表示">全P</button>
-          </div>
+          <span class="text-sky-200 font-semibold truncate">📄 P${curIdx + 1} 独立レイヤー（${drawableCount}枚）</span>
+          <span class="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[9px] font-semibold shrink-0">ページ別独立</span>
         </div>
-        ${spreadQuickHtml}
+        ${spreadSwitchHtml}
       `;
 
-      bar.querySelectorAll('[data-lsc]').forEach(btn => {
-        btn.onclick = () => setLayerScopeMode(btn.dataset.lsc);
-      });
       bar.querySelectorAll('.lsc-pg-btn').forEach(btn => {
         btn.onclick = () => switchActivePageInSpread(parseInt(btn.dataset.spPg, 10));
       });
@@ -13539,40 +13716,31 @@ stageCanvas.addEventListener('pointerleave', () => {
     function renderLayersPanel() {
       const container = $('#layer-list-drawing');
       if (!state.project || !container) return;
-      const defs = getLayerDefs();
-      const scope = getLayerPanelScope();
-      const visibleSet = new Set();
-      let hiddenCount = 0;
+      const curPage = getCurrentPage();
+      if (!curPage) return;
+      const defs = getPageLayerDefs(curPage);
+      const drawableCount = defs.filter(d => isDrawableLayerDef(d)).length;
 
-      for (const d of defs) {
-        const show = isLayerDefVisibleInScope(d, scope, state.project, defs);
-        if (show) visibleSet.add(d.id);
-        else if (isDrawableLayerDef(d) || isFolderDef(d)) hiddenCount++;
-      }
-
-      // Immediately fall back activeLayer if it belongs to another page
-      if (!visibleSet.has(state.activeLayer)) {
-        const fallback =
-          defs.find(d => d.id === 'pen' && visibleSet.has(d.id)) ||
-          defs.find(d => isDrawableLayerDef(d) && visibleSet.has(d.id));
-        if (fallback && state.activeLayer !== fallback.id) {
+      if (!defs.some(d => d.id === state.activeLayer)) {
+        const fallback = defs.find(d => d.id === 'pen' && isDrawableLayerDef(d)) || defs.find(d => isDrawableLayerDef(d)) || defs[0];
+        if (fallback) {
           state.activeLayer = fallback.id;
+          curPage.activeLayer = fallback.id;
           updateViewportHUD();
         }
+      } else {
+        curPage.activeLayer = state.activeLayer;
       }
 
-      renderLayerScopeBar(scope, hiddenCount);
+      renderLayerScopeBar(curPage, drawableCount);
 
-      const visibleDefs = defs.filter(d => visibleSet.has(d.id));
-      const folders = visibleDefs.filter(d => isFolderDef(d));
-      const visibleRoots = visibleDefs.filter(d => !d.parentId || !visibleSet.has(d.parentId));
-      const curPage = state.project.pages[state.currentPageIdx];
-      const abovePanelCount = visibleDefs.filter(d => isDrawableLayerDef(d) && isItemAbovePanels(d)).length;
+      const folders = defs.filter(d => isFolderDef(d));
+      const roots = getRootItems(defs);
+      const abovePanelCount = defs.filter(d => isDrawableLayerDef(d) && isItemAbovePanels(d, state.project, curPage)).length;
       container.innerHTML = '';
 
-      visibleDefs.forEach((item) => {
-        const rawParent = isDrawableLayerDef(item) ? getParentFolderDef(item) : null;
-        const parent = (rawParent && visibleSet.has(rawParent.id)) ? rawParent : null;
+      defs.forEach((item) => {
+        const parent = isDrawableLayerDef(item) ? getParentFolderDef(item, state.project, curPage) : null;
         if (parent && parent.collapsed) return;
 
         const isFolder = isFolderDef(item);
@@ -13582,8 +13750,8 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         /* ---- PANEL FRAME Z-ORDER LAYER CARD ---- */
         if (isPanels) {
-          const rootIdx = visibleRoots.indexOf(item);
-          const isBottomRoot = rootIdx === visibleRoots.length - 1;
+          const rootIdx = roots.indexOf(item);
+          const isBottomRoot = rootIdx === roots.length - 1;
           const hasMask = !!(curPage && curPage.panelMask);
 
           const card = document.createElement('div');
@@ -13625,10 +13793,10 @@ stageCanvas.addEventListener('pointerleave', () => {
             </div>
           `;
 
-          card.onclick = () => { state.activeLayer = item.id; updateViewportHUD(); renderLayersPanel(); };
+          card.onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; updateViewportHUD(); renderLayersPanel(); };
           card.querySelector('.lyr-vis').onchange = (e) => {
             setPanelsVisible(e.target.checked);
-            renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
+            renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender();
           };
           card.querySelector('.lyr-up').onclick = () => moveLayerOrFolder(item.id, -1);
           card.querySelector('.lyr-dn').onclick = () => moveLayerOrFolder(item.id, 1);
@@ -13647,11 +13815,11 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         /* ---- FOLDER CARD ---- */
         if (isFolder) {
-          const children = getFolderChildren(item.id).filter(c => visibleSet.has(c.id));
-          const rootIdx = visibleRoots.indexOf(item);
-          const isBottomRoot = rootIdx === visibleRoots.length - 1;
+          const children = getFolderChildren(item.id, state.project, curPage);
+          const rootIdx = roots.indexOf(item);
+          const isBottomRoot = rootIdx === roots.length - 1;
           const isClipped = !isBottomRoot && !!item.clipping;
-          const abovePanels = isItemAbovePanels(item);
+          const abovePanels = isItemAbovePanels(item, state.project, curPage);
 
           const card = document.createElement('div');
           card.dataset.layerId = item.id;
@@ -13704,22 +13872,22 @@ stageCanvas.addEventListener('pointerleave', () => {
             </div>
           `;
 
-          card.onclick = () => { state.activeLayer = item.id; updateViewportHUD(); renderLayersPanel(); };
+          card.onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; updateViewportHUD(); renderLayersPanel(); };
           card.querySelector('.fld-toggle').onclick = (e) => { e.stopPropagation(); toggleFolderCollapse(item.id); };
           const nameInput = card.querySelector('.lyr-name');
           nameInput.onclick = (e) => e.stopPropagation();
           nameInput.onfocus = () => { card.draggable = false; };
           nameInput.onblur = () => { card.draggable = !state.batchGroupMode; };
           nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); };
-          card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; renderLayersPanel(); scheduleSaveAndThumbs(); requestRender(); };
-          card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'pass-through'; updateViewportHUD(); scheduleSaveAndThumbs(); requestRender(); };
-          card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomRoot) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender(); };
+          card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
+          card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'pass-through'; updateViewportHUD(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
+          card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomRoot) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           const opSlider = card.querySelector('.lyr-op'), opVal = card.querySelector('.lyr-op-val');
           opSlider.oninput = (e) => { item.opacity = +e.target.value / 100; opVal.textContent = `${e.target.value}%`; requestRender(); };
-          opSlider.onchange = () => scheduleSaveAndThumbs();
+          opSlider.onchange = () => scheduleSaveAndThumbs([state.currentPageIdx]);
           card.querySelector('.lyr-up').onclick = () => moveLayerOrFolder(item.id, -1);
           card.querySelector('.lyr-dn').onclick = () => moveLayerOrFolder(item.id, 1);
-          card.querySelector('.fld-add-child').onclick = () => { state.activeLayer = item.id; addCustomLayer(); };
+          card.querySelector('.fld-add-child').onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; addCustomLayer(); };
           card.querySelector('.fld-ungroup').onclick = () => ungroupFolder(item.id);
           card.querySelector('.fld-clr').onclick = () => clearFolderOnCurrentPage(item.id);
           card.querySelector('.fld-del').onclick = () => deleteLayerFolder(item.id);
@@ -13731,14 +13899,15 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         /* ---- DRAWABLE LAYER CARD ---- */
         const inFolder = !!parent;
-        const siblings = inFolder ? getFolderChildren(parent.id).filter(c => visibleSet.has(c.id)) : visibleRoots;
+        const siblings = inFolder ? getFolderChildren(parent.id, state.project, curPage) : roots;
         const sibIdx = siblings.indexOf(item);
         const isBottomInGroup = sibIdx === siblings.length - 1;
         const isClipped = !isBottomInGroup && !!item.clipping;
         const isBatchChecked = state.batchSelectedLayerIds.has(item.id);
-        const abovePanels = isItemAbovePanels(item);
+        const abovePanels = isItemAbovePanels(item, state.project, curPage);
         const hasWhiteBorder = !!item.whiteBorder;
         const wbWidth = item.whiteBorderWidth || 6;
+        const canDelete = drawableCount > 1;
 
         const card = document.createElement('div');
         card.dataset.layerId = item.id;
@@ -13810,7 +13979,7 @@ stageCanvas.addEventListener('pointerleave', () => {
             </div>
             <div class="flex items-center gap-1">
               <button type="button" class="lyr-clr px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px]">クリア</button>
-              ${!item.builtin ? '<button type="button" class="lyr-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300">削除</button>' : ''}
+              ${canDelete ? '<button type="button" class="lyr-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300" title="このページからレイヤーを削除">削除</button>' : ''}
             </div>
           </div>
         `;
@@ -13824,6 +13993,7 @@ stageCanvas.addEventListener('pointerleave', () => {
             return;
           }
           state.activeLayer = item.id;
+          curPage.activeLayer = item.id;
           updateViewportHUD();
           renderLayersPanel();
         };
@@ -13844,22 +14014,22 @@ stageCanvas.addEventListener('pointerleave', () => {
         nameInput.onfocus = () => { card.draggable = false; };
         nameInput.onblur = () => { card.draggable = !state.batchGroupMode; };
         nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; updateViewportHUD(); scheduleAutoSave(); };
-        card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; scheduleSaveAndThumbs(); requestRender(); };
-        card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'source-over'; updateViewportHUD(); scheduleSaveAndThumbs(); requestRender(); };
+        card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
+        card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'source-over'; updateViewportHUD(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
         card.querySelector('.lyr-wb').onchange = (e) => {
           item.whiteBorder = e.target.checked;
           if (!item.whiteBorderWidth) item.whiteBorderWidth = 6;
-          updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
+          updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender();
         };
         const wbSlider = card.querySelector('.lyr-wb-w'), wbVal = card.querySelector('.lyr-wb-wv');
         if (wbSlider) {
           wbSlider.oninput = (e) => { item.whiteBorderWidth = +e.target.value; wbVal.textContent = `${e.target.value}px`; updateViewportHUD(); requestRender(); };
-          wbSlider.onchange = () => scheduleSaveAndThumbs();
+          wbSlider.onchange = () => scheduleSaveAndThumbs([state.currentPageIdx]);
         }
-        card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomInGroup) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender(); };
+        card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomInGroup) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
         const opSlider = card.querySelector('.lyr-op'), opVal = card.querySelector('.lyr-op-val');
         opSlider.oninput = (e) => { item.opacity = +e.target.value / 100; opVal.textContent = `${e.target.value}%`; requestRender(); };
-        opSlider.onchange = () => scheduleSaveAndThumbs();
+        opSlider.onchange = () => scheduleSaveAndThumbs([state.currentPageIdx]);
         card.querySelector('.lyr-up').onclick = () => moveLayerOrFolder(item.id, -1);
         card.querySelector('.lyr-dn').onclick = () => moveLayerOrFolder(item.id, 1);
         const toOverBtn = card.querySelector('.lyr-to-over');
@@ -14001,9 +14171,9 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (!imgImportState || !state.project) return;
       const preset = getPreset(), page = state.project.pages[imgImportState.pageIdx];
       if (!page) return;
-      const defs = getLayerDefs();
+      const defs = getPageLayerDefs(page);
       const customCount = defs.filter(l => isDrawableLayerDef(l) && !l.builtin).length;
-      const activeItem = getLayerDef(state.activeLayer);
+      const activeItem = getLayerDef(page.activeLayer || state.activeLayer, state.project, page);
       const targetParentId = (activeItem && !isPanelsDef(activeItem))
         ? (isFolderDef(activeItem) ? activeItem.id : (activeItem.parentId || null))
         : null;
@@ -14013,8 +14183,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         label: imgImportState.name || `画像 ${customCount + 1}`,
         accent: CUSTOM_LAYER_COLORS[customCount % CUSTOM_LAYER_COLORS.length],
         visible: true, opacity: 1, blendMode: 'source-over', clipping: false,
-        whiteBorder: false, whiteBorderWidth: 6, builtin: false,
-        ownerPageId: page.id
+        whiteBorder: false, whiteBorderWidth: 6, builtin: false
       };
 
       if (activeItem && isFolderDef(activeItem)) {
@@ -14025,8 +14194,9 @@ stageCanvas.addEventListener('pointerleave', () => {
         defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newLayer);
       }
       normalizeLayerDefs(defs);
-      state.project.pages.forEach(pg => ensurePageLayerCanvas(pg, newLayer.id, preset));
-      state.activeLayer = newLayer.id;
+      ensurePageLayerCanvas(page, newLayer.id, preset);
+      page.activeLayer = newLayer.id;
+      if (imgImportState.pageIdx === state.currentPageIdx) state.activeLayer = newLayer.id;
       const ctx = ensurePageLayerCanvas(page, newLayer.id, preset).getContext('2d');
       ctx.save();
       ctx.translate(imgImportState.x, imgImportState.y);
@@ -15084,17 +15254,16 @@ stageCanvas.addEventListener('pointerleave', () => {
       normalizeLayerDefs(defs);
 
       const newLayerIds = Array.from(createdCanvases.keys());
-      state.project.pages.forEach((pg, idx) => {
+      const targetPg = state.project.pages[pageIdx];
+      if (targetPg) {
+        if (!targetPg.canvases) targetPg.canvases = {};
         for (const lyrId of newLayerIds) {
-          if (idx === pageIdx) {
-            pg.canvases[lyrId] = createdCanvases.get(lyrId);
-          } else {
-            ensurePageLayerCanvas(pg, lyrId, preset);
-          }
+          targetPg.canvases[lyrId] = createdCanvases.get(lyrId);
         }
-      });
+        targetPg.activeLayer = newLayerIds[0] || targetPg.activeLayer;
+      }
 
-      state.activeLayer = newLayerIds[0] || state.activeLayer;
+      if (pageIdx === state.currentPageIdx) state.activeLayer = newLayerIds[0] || state.activeLayer;
       state.undoStack = [];
       state.redoStack = [];
       updateUndoButtons();
@@ -15177,20 +15346,19 @@ stageCanvas.addEventListener('pointerleave', () => {
 
     function addPages(count = 1) {
       if (!state.project) return;
-      const prevSlots = getActiveLayout().slots.length;
-      for (let i = 0; i < count; i++) state.project.pages.push(createEmptyPage());
-      state.currentPageIdx = state.project.pages.length - 1;
-      invalidateLayerPixelCache();
-      renderPagesPanel();
-      renderLayersPanel();
-      if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
+      const prevPage = getCurrentPage();
+      if (prevPage) prevPage.activeLayer = state.activeLayer;
+      for (let i = 0; i < count; i++) state.project.pages.push(createEmptyPage(getPreset(), createDefaultLayerDefs()));
+      switchActivePage(state.project.pages.length - 1, { commitSelections: true });
       scheduleSaveAndThumbs(); showToast(`${count}ページ追加しました`);
     }
 
     function duplicatePage(idx) {
       const src = state.project?.pages[idx]; if (!src) return;
-      const prevSlots = getActiveLayout().slots.length, dupCanvases = {};
-      getDrawableLayerDefs().forEach(l => {
+      const srcDefs = getPageLayerDefs(src);
+      const dupLayerDefs = normalizeLayerDefs(JSON.parse(JSON.stringify(srcDefs)));
+      const dupCanvases = {};
+      dupLayerDefs.filter(l => isDrawableLayerDef(l)).forEach(l => {
         const nc = createLayerCanvas(getPreset().canvasW, getPreset().canvasH);
         nc.getContext('2d').drawImage(ensurePageLayerCanvas(src, l.id), 0, 0);
         dupCanvases[l.id] = nc;
@@ -15198,18 +15366,17 @@ stageCanvas.addEventListener('pointerleave', () => {
       const dup = {
         id: uid('pg'),
         memo: src.memo ? `${src.memo} (複製)` : '',
+        layerDefs: dupLayerDefs,
+        activeLayer: src.activeLayer || (dupLayerDefs.find(l => isDrawableLayerDef(l))?.id || 'pen'),
         canvases: dupCanvases,
         panelMask: cloneOptionalCanvas(src.panelMask),
         panels: JSON.parse(JSON.stringify(src.panels)).map(p => ({ ...p, id: uid('pnl') })),
         panelSplits: Array.isArray(src.panelSplits) ? JSON.parse(JSON.stringify(src.panelSplits)) : null,
         bubbles: JSON.parse(JSON.stringify(src.bubbles)).map(b => ({ ...b, id: uid('bub') }))
       };
-      state.project.pages.splice(idx + 1, 0, dup); state.currentPageIdx = idx + 1;
-      invalidateLayerPixelCache();
-      renderPagesPanel();
-      renderLayersPanel();
-      if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
-      scheduleSaveAndThumbs(); showToast(`P${idx + 1} を複製しました`);
+      state.project.pages.splice(idx + 1, 0, dup);
+      switchActivePage(idx + 1, { commitSelections: true });
+      scheduleSaveAndThumbs([idx + 1]); showToast(`P${idx + 1} を複製しました（レイヤー構成も独立複製）`);
     }
 
     const PAGE_LIST_SIZE_KEY = 'mbns_page_list_size_v1';
@@ -15320,16 +15487,7 @@ stageCanvas.addEventListener('pointerleave', () => {
           `;
         }
         card.onclick = () => {
-          if (state.lasso && state.lasso.mode === 'transform') commitLasso();
-          else if (state.lasso && state.lasso.mode === 'polygon') cancelPolygonSelection();
-          if (state.wandSelection) clearWandSelection(true);
-          clearSelectedPanel();
-          const prevSlots = getActiveLayout().slots.length;
-          state.currentPageIdx = idx; state.selectedBubble = null;
-          invalidateLayerPixelCache();
-          renderPagesPanel();
-          renderLayersPanel();
-          if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
+          switchActivePage(idx, { commitSelections: true });
         };
         card.querySelector('.pg-up').onclick = () => reorderPage(idx, idx - 1);
         card.querySelector('.pg-dn').onclick = () => reorderPage(idx, idx + 1);
@@ -15338,8 +15496,12 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (delBtn) delBtn.onclick = () => {
           if (state.project.pages.length <= 1) return;
           const prevSlots = getActiveLayout().slots.length;
-          state.project.pages.splice(idx, 1); state.currentPageIdx = Math.min(state.currentPageIdx, state.project.pages.length - 1);
-          renderPagesPanel(); renderLayersPanel(); if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
+          state.project.pages.splice(idx, 1);
+          state.currentPageIdx = Math.min(state.currentPageIdx, state.project.pages.length - 1);
+          clearBubbleMergeSession(); clearStrokeRenderCache();
+          syncCurrentPageActiveLayer();
+          renderPagesPanel(); renderLayersPanel();
+          if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
           scheduleSaveAndThumbs();
         };
         const memoInput = card.querySelector('.pg-memo');
@@ -15407,7 +15569,13 @@ stageCanvas.addEventListener('pointerleave', () => {
           </div>
           ${pg.memo ? `<div class="text-[10px] text-slate-400 truncate px-1">${escapeAttr(pg.memo)}</div>` : ''}
         `;
-        el.onclick = () => { state.currentPageIdx = idx; setViewMode('spread'); };
+        el.onclick = () => {
+          const prevPage = getCurrentPage();
+          if (prevPage) prevPage.activeLayer = state.activeLayer;
+          state.currentPageIdx = idx;
+          syncCurrentPageActiveLayer();
+          setViewMode('spread');
+        };
         const prevBtn = el.querySelector('.ov-prev');
         const nextBtn = el.querySelector('.ov-next');
         if (prevBtn) prevBtn.onclick = () => reorderPage(idx, idx - 1);
@@ -15641,21 +15809,20 @@ stageCanvas.addEventListener('pointerleave', () => {
 
 
  function serializeProject(proj = state.project) {
-      const defs = getLayerDefs(proj);
-      const drawables = defs.filter(l => isDrawableLayerDef(l));
       const preset = getPreset(proj);
       const sizeKey = `${preset.canvasW}x${preset.canvasH}`;
-
       const hasPixels = (c) => isCanvasNonEmpty(c);
 
       const pagesOut = proj.pages.map(pg => {
+        const pgDefs = getPageLayerDefs(pg, proj);
+        const pgDrawables = pgDefs.filter(l => isDrawableLayerDef(l));
         const cache = pg._pngCache;
         const hasValidCache = !!(cache && cache.sizeKey === sizeKey);
         const dirtySet = pg._dirtyLayers instanceof Set ? pg._dirtyLayers : null;
         const allLayersDirty = !hasValidCache || (pg._pngDirty && (!dirtySet || dirtySet.has('*')));
         const layerData = {};
 
-        for (const l of drawables) {
+        for (const l of pgDrawables) {
           const isLayerDirty = allLayersDirty || (dirtySet && dirtySet.has(l.id));
           if (!isLayerDirty && hasValidCache && Object.prototype.hasOwnProperty.call(cache.layerData, l.id)) {
             layerData[l.id] = cache.layerData[l.id];
@@ -15681,6 +15848,8 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         return {
           id: pg.id, memo: pg.memo || '',
+          layerDefs: pgDefs.map(l => ({ ...l })),
+          activeLayer: pg.activeLayer || '',
           pen: layerData.pen || '', draft: layerData.draft || '', tone: layerData.tone || '',
           layerData,
           panelMask: panelMaskData,
@@ -15689,6 +15858,7 @@ stageCanvas.addEventListener('pointerleave', () => {
           bubbles: pg.bubbles
         };
       });
+      const defs = proj.pages[0] ? getPageLayerDefs(proj.pages[0], proj) : createDefaultLayerDefs();
 
       const firstPage = proj.pages[0] || null;
       if (!firstPage) {
@@ -15735,16 +15905,19 @@ stageCanvas.addEventListener('pointerleave', () => {
       const customSpec = raw.customSpec ? { ...raw.customSpec } : null;
       const preset = customSpec ? buildCustomPresetFromSpec(customSpec) : (PRESETS[raw.preset] || PRESETS.dojin_b5);
       const sizeKey = `${preset.canvasW}x${preset.canvasH}`;
-      const rawDefs = (Array.isArray(raw.layerDefs) && raw.layerDefs.length)
+      const rawSharedDefs = (Array.isArray(raw.layerDefs) && raw.layerDefs.length)
         ? raw.layerDefs.map(l => ({ ...l }))
-        : DEFAULT_LAYER_DEFS.map(l => ({ ...l }));
-      const layerDefs = normalizeLayerDefs(rawDefs);
-      const drawables = layerDefs.filter(l => isDrawableLayerDef(l));
+        : createDefaultLayerDefs();
+      const layerDefs = normalizeLayerDefs(rawSharedDefs);
+      const sharedDrawables = layerDefs.filter(l => isDrawableLayerDef(l));
       const pages = [];
       for (const rp of (raw.pages || [])) {
+        const hasOwnDefs = Array.isArray(rp.layerDefs) && rp.layerDefs.length > 0;
+        const pageLayerDefs = hasOwnDefs ? normalizeLayerDefs(rp.layerDefs.map(l => ({ ...l }))) : null;
+        const loadDrawables = hasOwnDefs ? pageLayerDefs.filter(l => isDrawableLayerDef(l)) : sharedDrawables;
         const canvases = {};
         const initLayerData = {};
-        for (const l of drawables) {
+        for (const l of loadDrawables) {
           const url = (rp.layerData && rp.layerData[l.id]) || rp[l.id] || '';
           initLayerData[l.id] = url;
           canvases[l.id] = await loadDataURLToCanvas(url, preset.canvasW, preset.canvasH);
@@ -15754,6 +15927,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         pages.push({
           id: rp.id || uid('pg'),
           memo: rp.memo || '',
+          layerDefs: pageLayerDefs,
+          activeLayer: rp.activeLayer || '',
           canvases,
           panelMask,
           panels: Array.isArray(rp.panels) ? rp.panels : [],
@@ -15763,7 +15938,7 @@ stageCanvas.addEventListener('pointerleave', () => {
           _pngDirty: false
         });
       }
-      if (!pages.length) pages.push(createEmptyPage(preset, layerDefs));
+      if (!pages.length) pages.push(createEmptyPage(preset, createDefaultLayerDefs()));
       return {
         id: raw.id || uid('proj'), title: raw.title || '無題のネーム',
         series: raw.series || '', episode: raw.episode || '',
@@ -15879,13 +16054,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       clearStrokeRenderCache();
       state.project = proj; state.currentPageIdx = 0;
       invalidateLayerPixelCache();
-      assignMissingLayerOwners(proj);
-      const defs = getLayerDefs(proj);
-      const pDef = getPanelsLayerDef(proj);
-      setPanelsVisible(pDef ? pDef.visible : true);
-      if (!defs.some(l => l.id === state.activeLayer && isDrawableLayerDef(l))) {
-        state.activeLayer = defs.find(l => isDrawableLayerDef(l))?.id || 'pen';
-      }
+      const repairedOwners = assignMissingLayerOwners(proj);
+      syncCurrentPageActiveLayer(proj.pages[0]?.activeLayer || 'pen');
       if (proj.guideSettings) Object.assign(state.guides, proj.guideSettings);
       state.selectedBubble = null;
       clearSelectedPanel();
@@ -15895,6 +16065,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       $('#hdr-project-title').textContent = proj.title || '無題のネーム';
       $('#script-textarea').value = proj.script || '';
       renderLayersPanel(); syncGuideSettingsUI(); renderPagesPanel(); renderScriptLines(); renderToolOptionsBar(); fitViewToStage();
+      if (repairedOwners > 0) scheduleAutoSave(true);
       const initLayout = getActiveLayout();
       state.snapAnchor = { x: Math.round(initLayout.totalW * 0.5), y: Math.round(initLayout.totalH * 0.5) };
       renderSnapBar();
@@ -16333,49 +16504,68 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         }
       }
 
-      const orderedBottomUp = [...getLayerDefs()].reverse().filter(l => !isFolderDef(l));
       const psdStack = [];
       let customIdx = 0;
-      for (const lyr of orderedBottomUp) {
-        if (isPanelsDef(lyr)) {
-          const panelsC = createLayerCanvas(totalW, totalH);
-          const pCtx = panelsC.getContext('2d');
-          for (const s of validSlots) {
-            drawPanelBorders(pCtx, state.project.pages[s.pageIdx], s.offsetX || 0);
-          }
-          psdStack.push({
-            name: 'Panels',
-            canvas: panelsC,
-            opacity: Math.round((lyr.opacity ?? 1) * 255),
-            visible: !!state.layers.panels.visible && !!lyr.visible
-          });
-        } else {
-          customIdx++;
-          let outCanvas;
-          if (!isSpread && !lyr.whiteBorder) {
-            outCanvas = ensurePageLayerCanvas(state.project.pages[validSlots[0].pageIdx], lyr.id, preset);
+      if (!isSpread) {
+        const pg = state.project.pages[validSlots[0].pageIdx];
+        const orderedBottomUp = [...getPageLayerDefs(pg)].reverse().filter(l => !isFolderDef(l));
+        for (const lyr of orderedBottomUp) {
+          if (isPanelsDef(lyr)) {
+            const panelsC = createLayerCanvas(totalW, totalH);
+            drawPanelBorders(panelsC.getContext('2d'), pg, 0);
+            psdStack.push({
+              name: 'Panels',
+              canvas: panelsC,
+              opacity: Math.round((lyr.opacity ?? 1) * 255),
+              visible: !!lyr.visible
+            });
           } else {
-            outCanvas = createLayerCanvas(totalW, totalH);
-            const oCtx = outCanvas.getContext('2d');
-            if (lyr.whiteBorder) {
-              const combined = createLayerCanvas(totalW, totalH);
-              const cCtx = combined.getContext('2d');
-              for (const s of validSlots) {
-                cCtx.drawImage(ensurePageLayerCanvas(state.project.pages[s.pageIdx], lyr.id, preset), s.offsetX || 0, 0);
-              }
-              drawCanvasWithWhiteBorder(oCtx, combined, 0, lyr.whiteBorderWidth || 6);
+            customIdx++;
+            let outCanvas;
+            if (!lyr.whiteBorder) {
+              outCanvas = ensurePageLayerCanvas(pg, lyr.id, preset);
             } else {
-              for (const s of validSlots) {
-                oCtx.drawImage(ensurePageLayerCanvas(state.project.pages[s.pageIdx], lyr.id, preset), s.offsetX || 0, 0);
-              }
+              outCanvas = createLayerCanvas(totalW, totalH);
+              drawCanvasWithWhiteBorder(outCanvas.getContext('2d'), ensurePageLayerCanvas(pg, lyr.id, preset), 0, lyr.whiteBorderWidth || 6);
+            }
+            psdStack.push({
+              name: lyr.id === 'pen' ? 'Pen_Ink' : lyr.id === 'draft' ? 'Draft_Blue' : lyr.id === 'tone' ? 'Tone' : `Layer_${customIdx}`,
+              canvas: outCanvas,
+              opacity: Math.round(getLayerEffectiveOpacity(lyr, state.project, pg) * 255),
+              visible: isLayerEffectivelyVisible(lyr.id, state.project, pg)
+            });
+          }
+        }
+      } else {
+        for (const s of validSlots) {
+          const pg = state.project.pages[s.pageIdx];
+          const pPrefix = `P${s.pageIdx + 1}_`;
+          const orderedBottomUp = [...getPageLayerDefs(pg)].reverse().filter(l => !isFolderDef(l));
+          for (const lyr of orderedBottomUp) {
+            const outCanvas = createLayerCanvas(totalW, totalH);
+            const oCtx = outCanvas.getContext('2d');
+            if (isPanelsDef(lyr)) {
+              drawPanelBorders(oCtx, pg, s.offsetX || 0);
+              psdStack.push({
+                name: `${pPrefix}Panels`,
+                canvas: outCanvas,
+                opacity: Math.round((lyr.opacity ?? 1) * 255),
+                visible: !!lyr.visible
+              });
+            } else {
+              customIdx++;
+              const src = ensurePageLayerCanvas(pg, lyr.id, preset);
+              if (lyr.whiteBorder) drawCanvasWithWhiteBorder(oCtx, src, s.offsetX || 0, lyr.whiteBorderWidth || 6);
+              else oCtx.drawImage(src, s.offsetX || 0, 0);
+              const baseNm = lyr.id === 'pen' ? 'Pen_Ink' : lyr.id === 'draft' ? 'Draft_Blue' : lyr.id === 'tone' ? 'Tone' : `Layer_${customIdx}`;
+              psdStack.push({
+                name: `${pPrefix}${baseNm}`,
+                canvas: outCanvas,
+                opacity: Math.round(getLayerEffectiveOpacity(lyr, state.project, pg) * 255),
+                visible: isLayerEffectivelyVisible(lyr.id, state.project, pg)
+              });
             }
           }
-          psdStack.push({
-            name: lyr.id === 'pen' ? 'Pen_Ink' : lyr.id === 'draft' ? 'Draft_Blue' : lyr.id === 'tone' ? 'Tone' : `Layer_${customIdx}`,
-            canvas: outCanvas,
-            opacity: Math.round(getLayerEffectiveOpacity(lyr) * 255),
-            visible: isLayerEffectivelyVisible(lyr.id)
-          });
         }
       }
 
@@ -16752,7 +16942,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     function renderPageForPdf(ctx, page, pageIdx, preset, offsetX, opts) {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(offsetX, 0, preset.canvasW, preset.canvasH);
-      const defsBottomUp = [...getLayerDefs()].reverse().filter(l => (opts.includeDraft || l.id !== 'draft') && (opts.includeOverlay || !isPanelsDef(l)));
+      const defsBottomUp = [...getPageLayerDefs(page)].reverse().filter(l => (opts.includeDraft || l.id !== 'draft') && (opts.includeOverlay || !isPanelsDef(l)));
       ctx.save(); ctx.translate(offsetX, 0);
       compositeDrawingLayers(ctx, defsBottomUp, preset.canvasW, preset.canvasH, (tCtx, lyr) => {
         if (isPanelsDef(lyr)) {
@@ -18165,11 +18355,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         const { inner } = getFrameRects(newPreset, spec.defaultBleedMm);
         const dxShift = Math.round((newPreset.canvasW - oldPreset.canvasW) * 0.5);
         const dyShift = Math.round((newPreset.canvasH - oldPreset.canvasH) * 0.5);
-        const drawables = getDrawableLayerDefs();
-
         state.project.pages.forEach(pg => {
           if (sizeChanged) {
-            drawables.forEach(l => {
+            getDrawableLayerDefs(state.project, pg).forEach(l => {
               pg.canvases[l.id] = resizeCenteredCanvas(ensurePageLayerCanvas(pg, l.id, oldPreset), newPreset.canvasW, newPreset.canvasH);
             });
             if (pg.panelMask) pg.panelMask = resizeCenteredCanvas(pg.panelMask, newPreset.canvasW, newPreset.canvasH);
@@ -18539,7 +18727,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       uid: (prefix) => uid(prefix),
       showToast: (msg, dur) => showToast(msg, dur),
       getPreset: (proj) => getPreset(proj),
-      getLayerDefs: (proj) => getLayerDefs(proj),
+      getLayerDefs: (proj, page) => getLayerDefs(proj, page),
+      getPageLayerDefs: (page, proj) => getPageLayerDefs(page, proj),
       getPanelsLayerDef: (proj) => getPanelsLayerDef(proj),
       createLayerCanvas: (w, h) => createLayerCanvas(w, h),
       ensurePageLayerCanvas: (page, layerId, preset) => ensurePageLayerCanvas(page, layerId, preset),
@@ -19354,7 +19543,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const preset = api.getPreset();
       const bounds = api.getPanelBounds(data.panel.points);
 
-      const defs = api.getLayerDefs();
+      const defs = api.getLayerDefs(st.project, data.page);
       const newLayerId = api.uid('ai_lyr');
       const kindNames = { bg_line: 'AI背景', bg_tone: 'AI背景トーン', prop: 'AI小物', effect: 'AI効果' };
       const label = `${kindNames[addon.kind] || 'AI素材'}_P${data.pageIdx + 1}#${data.panelIdx + 1}`;
@@ -19371,8 +19560,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         clipping: false,
         whiteBorder: false,
         whiteBorderWidth: 6,
-        builtin: false,
-        ownerPageId: data.page.id
+        builtin: false
       };
 
       const pIdx = defs.findIndex(d => d.id === 'panels' || d.type === 'panels');
@@ -19384,7 +19572,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         defs.push(newDef);
       }
 
-      st.project.pages.forEach(pg => api.ensurePageLayerCanvas(pg, newLayerId, preset));
+      api.ensurePageLayerCanvas(data.page, newLayerId, preset);
       api.pushUndo(`AIコマ配置 (${label})`);
 
       const destCanvas = api.ensurePageLayerCanvas(data.page, newLayerId, preset);
@@ -19888,11 +20076,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             builtin: false,
             ownerPageId: page.id
           };
+          api.pushUndo(`レイヤー貼付 (${newLabel})`);
           const pIdx = defs.findIndex(d => d.type === 'panels' || d.id === 'panels');
           defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newDef);
-          st.project.pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
-
-          api.pushUndo(`レイヤー貼付 (${newLabel})`);
+          api.ensurePageLayerCanvas(page, newId, preset);
           const destCtx = api.ensurePageLayerCanvas(page, newId, preset).getContext('2d');
           for (const it of layerClipboard.items) {
             destCtx.drawImage(it.canvas, 0, 0);
@@ -19933,20 +20120,30 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         return;
       }
 
-      // Folder paste (restores each child onto its matching layer)
+      // Folder paste (creates independent folder + child layers on current page)
       api.pushUndo(`フォルダ貼付 (${layerClipboard.srcLabel})`);
+      const newFldId = api.uid('fld');
+      const newFld = {
+        id: newFldId, type: 'folder', parentId: null, label: `${layerClipboard.srcLabel}_貼付`,
+        accent: '#f59e0b', visible: true, opacity: 1.0, blendMode: 'pass-through',
+        clipping: false, collapsed: false, whiteBorder: false, builtin: false
+      };
+      const newChildren = [];
       let pastedCount = 0;
       for (const it of layerClipboard.items) {
-        const destDef = defs.find(d => d.id === it.layerId && isDrawableDef(d));
-        if (!destDef) continue;
-        destDef.visible = true;
-        if (destDef.parentId) {
-          const pFld = defs.find(d => d.id === destDef.parentId);
-          if (pFld) pFld.visible = true;
-        }
-        api.ensurePageLayerCanvas(page, destDef.id, preset).getContext('2d').drawImage(it.canvas, 0, 0);
+        const childId = api.uid('lyr');
+        newChildren.push({
+          id: childId, type: 'layer', parentId: newFldId, label: it.label || `貼付 ${pastedCount + 1}`,
+          accent: '#34d399', visible: true, opacity: 1.0, blendMode: 'source-over',
+          clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+        });
+        api.ensurePageLayerCanvas(page, childId, preset).getContext('2d').drawImage(it.canvas, 0, 0);
         pastedCount++;
       }
+      const pIdx = defs.findIndex(d => d.type === 'panels' || d.id === 'panels');
+      defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newFld, ...newChildren);
+      api.getLayerDefs();
+      st.activeLayer = newFldId;
 
       api.renderLayersPanel();
       api.scheduleSaveAndThumbs([pageIdx]);
@@ -20140,21 +20337,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           return false;
         }
 
-        function getMergeTargetScope(st, allPages = false) {
+        function getMergeTargetScope(st) {
           const pages = (st && st.project && st.project.pages) ? st.project.pages : [];
-          if (allPages) {
-            const indices = pages.map((_, i) => i);
-            return { indices, indexSet: new Set(indices), label: `全${pages.length}P`, isAll: true, isSpread: false };
-          }
-          const layout = api.getActiveLayout ? api.getActiveLayout() : null;
-          const raw = (layout && Array.isArray(layout.slots) && layout.slots.length)
-            ? layout.slots.map(s => s.pageIdx).filter(idx => pages[idx])
-            : [st.currentPageIdx].filter(idx => pages[idx]);
-          const indices = Array.from(new Set(raw)).sort((a, b) => a - b);
-          const label = indices.length === 2
-            ? `P${indices[0] + 1}-P${indices[1] + 1}`
-            : `P${(indices[0] ?? st.currentPageIdx) + 1}`;
-          return { indices, indexSet: new Set(indices), label, isAll: false, isSpread: indices.length === 2 };
+          const curIdx = Math.max(0, Math.min(pages.length - 1, st.currentPageIdx || 0));
+          const indices = pages[curIdx] ? [curIdx] : [];
+          return { indices, indexSet: new Set(indices), label: `P${curIdx + 1}`, isAll: false, isSpread: false };
         }
 
         function hasPixelsOutsideIndices(layerId, excludeIndexSet) {
@@ -20405,10 +20592,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             </button>
             <button type="button" id="lm-btn-merge-folder" class="mbns-aio-hidden w-full px-2 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 border border-amber-400/50 text-amber-100 font-semibold text-[10px] transition" title="選択中フォルダ内の表示レイヤーを1枚に統合">📁 フォルダ内を1枚に統合</button>
             <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] pt-0.5">
-              <label class="flex items-center gap-1 text-amber-200/90 cursor-pointer select-none" title="ONにすると全ページ一括で統合し、カスタムレイヤーを完全に削除して整理します">
+              <label class="mbns-aio-hidden flex items-center gap-1 text-amber-200/90 cursor-pointer select-none">
                 <input type="checkbox" id="lm-opt-all-pages" class="accent-amber-400 w-3 h-3" />
-                <span id="lm-opt-all-pages-lbl">全ページ一括</span>
+                <span id="lm-opt-all-pages-lbl">現在ページ独立</span>
               </label>
+              <span class="text-[10px] text-emerald-300/85">※選択中ページのみ統合</span>
               <label class="flex items-center gap-1 text-slate-300 cursor-pointer select-none" title="表示を結合・新規レイヤー統合したあと、元のレイヤーを自動で非表示にします">
                 <input type="checkbox" id="lm-opt-hide-src" class="accent-violet-400 w-3 h-3" />
                 <span>結合元を非表示</span>
@@ -20477,7 +20665,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             syncGuideToggle();
           }
 
-          const isAllPagesMode = () => !!document.getElementById('lm-opt-all-pages')?.checked;
+          const isAllPagesMode = () => false;
 
           const setDrawerBtnStyle = (btn, isOpen, activeColors) => {
             if (!btn) return;
@@ -20666,12 +20854,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
                 sharedAcrossPages: !!allPages
               };
 
+              api.pushUndo(`選択レイヤー統合 (${selectedBottomUp.length}枚)`);
               defs.splice(Math.max(0, topIdx), 0, newDef);
               api.getLayerDefs();
-              pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
-
-              if (allPages) clearUndoHistoryUI(st);
-              else api.pushUndo(`選択レイヤー統合 (${selectedBottomUp.length}枚)`);
+              if (pages[targetIndices[0]]) api.ensurePageLayerCanvas(pages[targetIndices[0]], newId, preset);
 
               for (const [idx, canvas] of mergedByPage.entries()) {
                 api.ensurePageLayerCanvas(pages[idx], newId, preset).getContext('2d').drawImage(canvas, 0, 0);
@@ -20690,21 +20876,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
             const targetDef = selectedBottomUp[0];
             const uppersBottomUp = selectedBottomUp.slice(1);
-            const removableIds = new Set();
+            const removableIds = new Set(uppersBottomUp.map(u => u.id));
             let keptCount = 0;
-
-            for (const uDef of uppersBottomUp) {
-              if (!uDef.builtin && (allPages || !hasPixelsOutsideIndices(uDef.id, scope.indexSet))) {
-                removableIds.add(uDef.id);
-              } else {
-                keptCount++;
-              }
-            }
-
-            const willModifyStructure = allPages || removableIds.size > 0;
-            if (!willModifyStructure) {
-              api.pushUndo(`選択レイヤー統合 (${selectedBottomUp.length}枚 → ${targetDef.label})`);
-            }
+            api.pushUndo(`選択レイヤー統合 (${selectedBottomUp.length}枚 → ${targetDef.label})`);
 
             for (const idx of targetIndices) {
               const pg = pages[idx];
@@ -20726,13 +20900,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               defs.length = 0;
               keptDefs.forEach(d => defs.push(d));
               api.getLayerDefs();
-              pages.forEach(pg => {
-                if (!pg.canvases) return;
-                removableIds.forEach(id => { delete pg.canvases[id]; });
-              });
+              const curPg = pages[targetIndices[0]];
+              if (curPg && curPg.canvases) removableIds.forEach(id => { delete curPg.canvases[id]; });
             }
-
-            if (willModifyStructure) clearUndoHistoryUI(st);
 
             st.activeLayer = targetDef.id;
             document.getElementById('btn-batch-cancel')?.click();
@@ -20792,20 +20962,16 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             }
 
             const lowerDef = defs[lowerIdx];
-            const canRemoveDef = !upperDef.builtin && (allPages || !hasPixelsOutsideIndices(upperDef.id, scope.indexSet));
-            const willModifyStructure = allPages || canRemoveDef;
-
-            if (!willModifyStructure) {
-              api.pushUndo(`下に統合 (${upperDef.label} → ${lowerDef.label})`);
-            }
+            const curPg = pages[targetIndices[0]];
+            const canRemoveDef = defs.filter(isDrawableDef).length > 1;
+            api.pushUndo(`下に統合 (${upperDef.label} → ${lowerDef.label})`);
 
             let mergedPagesCount = 0;
-            for (const idx of targetIndices) {
-              const pg = pages[idx];
-              const upperRaw = api.ensurePageLayerCanvas(pg, upperDef.id, preset);
+            if (curPg) {
+              const upperRaw = api.ensurePageLayerCanvas(curPg, upperDef.id, preset);
               if (canvasHasPixels(upperRaw)) {
-                const lowerCanvas = api.ensurePageLayerCanvas(pg, lowerDef.id, preset);
-                const preparedUpper = getPreparedLayerCanvas(pg, upperDef, preset);
+                const lowerCanvas = api.ensurePageLayerCanvas(curPg, lowerDef.id, preset);
+                const preparedUpper = getPreparedLayerCanvas(curPg, upperDef, preset);
                 drawSingleLayerOnto(lowerCanvas.getContext('2d'), lowerCanvas, preparedUpper, upperDef, upperDef.opacity ?? 1);
                 upperRaw.getContext('2d').clearRect(0, 0, upperRaw.width, upperRaw.height);
                 mergedPagesCount++;
@@ -20821,13 +20987,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             if (canRemoveDef) {
               defs.splice(activeIdx, 1);
               api.getLayerDefs();
-              pages.forEach(pg => {
-                if (pg.canvases) delete pg.canvases[upperDef.id];
-              });
-            }
-
-            if (willModifyStructure) {
-              clearUndoHistoryUI(st);
+              if (curPg && curPg.canvases) delete curPg.canvases[upperDef.id];
             }
 
             st.activeLayer = lowerDef.id;
@@ -20891,13 +21051,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               sharedAcrossPages: !!allPages
             };
 
+            api.pushUndo(`表示レイヤーを結合 (${newLabel})`);
             const pIdx = defs.findIndex(isPanelsDef);
             defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newDef);
             api.getLayerDefs();
-            pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
-
-            if (allPages) clearUndoHistoryUI(st);
-            else api.pushUndo(`表示レイヤーを結合 (${newLabel})`);
+            if (pages[targetIndices[0]]) api.ensurePageLayerCanvas(pages[targetIndices[0]], newId, preset);
 
             for (const [idx, canvas] of mergedByPage.entries()) {
               api.ensurePageLayerCanvas(pages[idx], newId, preset).getContext('2d').drawImage(canvas, 0, 0);
@@ -20962,12 +21120,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               sharedAcrossPages: !!allPages
             };
 
+            api.pushUndo(`フォルダ統合 (${newLabel})`);
             defs.splice(fldIdx, 0, newDef);
             api.getLayerDefs();
-            pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
-
-            if (allPages) clearUndoHistoryUI(st);
-            else api.pushUndo(`フォルダ統合 (${newLabel})`);
+            if (pages[targetIndices[0]]) api.ensurePageLayerCanvas(pages[targetIndices[0]], newId, preset);
 
             for (const [idx, canvas] of mergedByPage.entries()) {
               api.ensurePageLayerCanvas(pages[idx], newId, preset).getContext('2d').drawImage(canvas, 0, 0);
