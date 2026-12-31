@@ -1795,10 +1795,20 @@
       return c;
     }
 
+    let _emptyProbeCanvas = null;
+    let _emptyProbeCtx = null;
     function isCanvasNonEmpty(canvas) {
-      if (!canvas) return false;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!canvas || !canvas.width || !canvas.height) return false;
+      if (!_emptyProbeCanvas) {
+        _emptyProbeCanvas = document.createElement('canvas');
+        _emptyProbeCanvas.width = 160;
+        _emptyProbeCanvas.height = 224;
+        _emptyProbeCtx = _emptyProbeCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      const pw = _emptyProbeCanvas.width, ph = _emptyProbeCanvas.height;
+      _emptyProbeCtx.clearRect(0, 0, pw, ph);
+      _emptyProbeCtx.drawImage(canvas, 0, 0, pw, ph);
+      const data = _emptyProbeCtx.getImageData(0, 0, pw, ph).data;
       const u32 = new Uint32Array(data.buffer);
       for (let i = 0; i < u32.length; i++) {
         if (u32[i] !== 0) return true;
@@ -1881,7 +1891,7 @@
         showHorizon: true
       },
       view: { x: 0, y: 0, scale: 0.45, rotation: 0, flipX: false },
-      prefs: { rotLock: false, penOnly: false, stabilizer: 0 },
+      prefs: { rotLock: false, penOnly: false, stabilizer: 0, penOffsetX: 0, penOffsetY: 0 },
       ui: {
         toolboxCols: 1,
         toolboxEditMode: false,
@@ -2747,8 +2757,14 @@
       const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
       if (idx < 0) return null;
       const targetDef = defsBottomUp[idx];
-      if (!isDrawableLayerDef(targetDef) || targetDef.parentId || isLayerInClippingGroup(defsBottomUp, targetLayerId) || (targetDef.blendMode && targetDef.blendMode !== 'source-over')) {
+      if (!isDrawableLayerDef(targetDef) || isLayerInClippingGroup(defsBottomUp, targetLayerId) || (targetDef.blendMode && targetDef.blendMode !== 'source-over')) {
         return null;
+      }
+      if (targetDef.parentId) {
+        const pFld = getParentFolderDef(targetDef);
+        if (!pFld || !pFld.visible || (pFld.blendMode && pFld.blendMode !== 'pass-through') || (pFld.opacity ?? 1) < 0.999 || isLayerInClippingGroup(defsBottomUp, pFld.id)) {
+          return null;
+        }
       }
 
       const preset = getPreset();
@@ -2922,27 +2938,25 @@
       });
     }
 
-    let _cachedStageRect = null;
-    let _stageRectDirty = true;
-    function invalidateStageRect() { _stageRectDirty = true; }
-    function getStageRect(forceRefresh = false) {
-      if (forceRefresh || _stageRectDirty || !_cachedStageRect || _cachedStageRect.width <= 0) {
-        _cachedStageRect = stageCanvas.getBoundingClientRect();
-        _stageRectDirty = false;
-      }
-      return _cachedStageRect;
+    function invalidateStageRect() {}
+    function getStageRect() {
+      return stageCanvas.getBoundingClientRect();
     }
 
-    function resizeStageCanvas() {
-      const container = $('#stage-container');
-      if (!container) return;
+    function syncStageBackingStore(shiftViewOnResize = false) {
+      const rect = stageCanvas.getBoundingClientRect();
+      const cw = rect.width > 0 ? rect.width : Math.max(1, ($('#stage-container')?.clientWidth || 1));
+      const ch = rect.height > 0 ? rect.height : Math.max(1, ($('#stage-container')?.clientHeight || 1));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cw = Math.max(1, container.clientWidth);
-      const ch = Math.max(1, container.clientHeight);
-      const targetW = Math.round(cw * dpr);
-      const targetH = Math.round(ch * dpr);
-      invalidateStageRect();
-      if (stageCanvas.width !== targetW || stageCanvas.height !== targetH || stageCanvas._lastDpr !== dpr) {
+      const targetW = Math.max(1, Math.round(cw * dpr));
+      const targetH = Math.max(1, Math.round(ch * dpr));
+      const changed = (
+        stageCanvas.width !== targetW ||
+        stageCanvas.height !== targetH ||
+        Math.abs((stageCanvas._lastCw || 0) - cw) > 0.25 ||
+        Math.abs((stageCanvas._lastCh || 0) - ch) > 0.25
+      );
+      if (changed) {
         const prevW = stageCanvas._lastCw || 0;
         const prevH = stageCanvas._lastCh || 0;
         stageCanvas.width = targetW;
@@ -2950,13 +2964,18 @@
         stageCanvas._lastDpr = dpr;
         stageCanvas._lastCw = cw;
         stageCanvas._lastCh = ch;
-        stageCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (state.project && prevW > 0 && prevH > 0 && (prevW !== cw || prevH !== ch)) {
+        if (shiftViewOnResize && state.project && prevW > 0 && prevH > 0 && (Math.abs(prevW - cw) > 0.5 || Math.abs(prevH - ch) > 0.5)) {
           state.view.x += (cw - prevW) * 0.5;
           state.view.y += (ch - prevH) * 0.5;
         }
-        if (state.project) requestRender();
       }
+      stageCtx.setTransform(targetW / cw, 0, 0, targetH / ch, 0, 0);
+      return { cw, ch, changed };
+    }
+
+    function resizeStageCanvas() {
+      const { changed } = syncStageBackingStore(true);
+      if (changed && state.project) requestRender();
     }
 
     function fitViewToStage() {
@@ -3992,19 +4011,7 @@
 
     function renderStage() {
       if (!state.project) return;
-      const container = $('#stage-container');
-      const cw = Math.max(1, container.clientWidth), ch = Math.max(1, container.clientHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const wantW = Math.round(cw * dpr), wantH = Math.round(ch * dpr);
-      if (stageCanvas.width !== wantW || stageCanvas.height !== wantH || stageCanvas._lastDpr !== dpr) {
-        stageCanvas.width = wantW;
-        stageCanvas.height = wantH;
-        stageCanvas._lastDpr = dpr;
-        stageCanvas._lastCw = cw;
-        stageCanvas._lastCh = ch;
-        stageCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        invalidateStageRect();
-      }
+      const { cw, ch } = syncStageBackingStore(false);
       const preset = getPreset();
       const layout = getActiveLayout();
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
@@ -4711,7 +4718,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const curveLen = Math.hypot(ctrl.x - p0.x, ctrl.y - p0.y) + Math.hypot(p2.x - ctrl.x, p2.y - ctrl.y);
       if (curveLen < 0.05) return;
       const dyn = computeStrokeDynamics(activeStroke, p0, p2, pressure, now);
-      const steps = curveLen < 3 ? 1 : Math.max(2, Math.min(14, Math.ceil(curveLen / 5)));
+      const steps = curveLen < 4 ? 1 : Math.max(2, Math.min(6, Math.ceil(curveLen / 8)));
       let prev = p0, prevW = dyn.w1;
       for (let i = 1; i <= steps; i++) {
         const t = i / steps, inv = 1 - t;
@@ -9156,17 +9163,14 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     const activePointers = new Map();
     let gestureState = null, lastPenActiveTime = 0;
 
-    function getCanvasPos(ev, forceRect = false) {
-      const rect = getStageRect(forceRect);
+    function getCanvasPos(ev) {
+      const rect = stageCanvas.getBoundingClientRect();
       let x = ev.clientX - rect.left;
       let y = ev.clientY - rect.top;
-      if (rect.width > 0 && rect.height > 0 && stageCanvas._lastCw > 0 && stageCanvas._lastCh > 0) {
-        const sx = stageCanvas._lastCw / rect.width;
-        const sy = stageCanvas._lastCh / rect.height;
-        if (Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002) {
-          x *= sx;
-          y *= sy;
-        }
+      if (ev.pointerType === 'pen') {
+        const ox = Number(state.prefs.penOffsetX) || 0;
+        const oy = Number(state.prefs.penOffsetY) || 0;
+        if (ox || oy) { x += ox; y += oy; }
       }
       return { x, y };
     }
@@ -9908,33 +9912,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           activeStroke.lineEndPt = snapLineEndpoint(activeStroke.startPt, screenToWorld(pos.x, pos.y), ev.shiftKey);
           requestRender(); return;
         }
-        const rect = getStageRect();
-        const sx = (rect.width > 0 && stageCanvas._lastCw > 0) ? (stageCanvas._lastCw / rect.width) : 1;
-        const sy = (rect.height > 0 && stageCanvas._lastCh > 0) ? (stageCanvas._lastCh / rect.height) : 1;
-        let events = [ev];
-        if (typeof ev.getCoalescedEvents === 'function') {
-          const coalesced = ev.getCoalescedEvents();
-          if (coalesced && coalesced.length > 0) {
-            const lastCe = coalesced[coalesced.length - 1];
-            const endDiff = Math.hypot((lastCe.clientX ?? 0) - ev.clientX, (lastCe.clientY ?? 0) - ev.clientY);
-            let valid = Number.isFinite(endDiff) && endDiff <= 4;
-            if (valid) {
-              for (let k = 0; k < coalesced.length; k++) {
-                const c = coalesced[k];
-                if (!Number.isFinite(c.clientX) || !Number.isFinite(c.clientY) ||
-                    (c.clientX === 0 && c.clientY === 0 && (Math.abs(ev.clientX) > 8 || Math.abs(ev.clientY) > 8))) {
-                  valid = false;
-                  break;
-                }
-              }
-            }
-            if (valid) events = coalesced;
-          }
-        }
-        for (let i = 0; i < events.length; i++) {
-          const ce = events[i];
-          processStrokeSample(screenToWorld((ce.clientX - rect.left) * sx, (ce.clientY - rect.top) * sy), ce.pressure ?? ev.pressure ?? 0.5, ce.timeStamp || performance.now());
-        }
+        processStrokeSample(screenToWorld(pos.x, pos.y), ev.pressure ?? 0.5, ev.timeStamp || performance.now());
         requestRender(); return;
       }
 
@@ -10480,9 +10458,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         if (activeStroke.isMaskedEraser) commitMaskedEraserStroke();
         if (activeStroke.isFuchi) commitFuchiStroke();
         const touchedPages = Array.from(activeStroke.lazyUndo.slotMap.keys());
+        const touchedLayer = activeStroke.layerKey;
+        const touchedScopeAll = activeStroke.isEraser && activeStroke.eraserScope === 'all';
         finalizeLazyStrokeUndo(activeStroke.lazyUndo);
         activeStroke = null;
-        scheduleSaveAndThumbs(touchedPages); requestRender();
+        lastStrokeEndTime = Date.now();
+        scheduleSaveAndThumbs(touchedPages, touchedScopeAll ? null : touchedLayer); requestRender();
       }
     }
 
@@ -14839,23 +14820,18 @@ stageCanvas.addEventListener('pointerleave', () => {
       const preset = getPreset(proj);
       const sizeKey = `${preset.canvasW}x${preset.canvasH}`;
 
-      const hasPixels = (c) => {
-        if (!c || !c.width || !c.height) return false;
-        const data = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
-        const u32 = new Uint32Array(data.buffer);
-        for (let i = 0; i < u32.length; i++) {
-          if (u32[i] !== 0) return true;
-        }
-        return false;
-      };
+      const hasPixels = (c) => isCanvasNonEmpty(c);
 
       const pagesOut = proj.pages.map(pg => {
         const cache = pg._pngCache;
-        const canReuseCache = !!(cache && !pg._pngDirty && cache.sizeKey === sizeKey);
+        const hasValidCache = !!(cache && cache.sizeKey === sizeKey);
+        const dirtySet = pg._dirtyLayers instanceof Set ? pg._dirtyLayers : null;
+        const allLayersDirty = !hasValidCache || (pg._pngDirty && (!dirtySet || dirtySet.has('*')));
         const layerData = {};
 
         for (const l of drawables) {
-          if (canReuseCache && Object.prototype.hasOwnProperty.call(cache.layerData, l.id)) {
+          const isLayerDirty = allLayersDirty || (dirtySet && dirtySet.has(l.id));
+          if (!isLayerDirty && hasValidCache && Object.prototype.hasOwnProperty.call(cache.layerData, l.id)) {
             layerData[l.id] = cache.layerData[l.id];
           } else {
             const c = pg.canvases && pg.canvases[l.id];
@@ -14865,7 +14841,8 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         let panelMaskData = '';
         if (pg.panelMask) {
-          if (canReuseCache && typeof cache.panelMask === 'string') {
+          const maskDirty = allLayersDirty || (dirtySet && dirtySet.has('__panelMask'));
+          if (!maskDirty && hasValidCache && typeof cache.panelMask === 'string') {
             panelMaskData = cache.panelMask;
           } else {
             panelMaskData = hasPixels(pg.panelMask) ? pg.panelMask.toDataURL('image/png') : '';
@@ -14874,6 +14851,7 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         pg._pngCache = { layerData, panelMask: panelMaskData, sizeKey };
         pg._pngDirty = false;
+        pg._dirtyLayers = null;
 
         return {
           id: pg.id, memo: pg.memo || '',
@@ -14982,10 +14960,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       };
     }
 
-    let saveTimer = null, thumbTimer = null;
+    let saveTimer = null, thumbTimer = null, lastStrokeEndTime = 0;
     const pendingDirtyPages = new Set();
 
-    function markPagesDirty(pageIndices = null) {
+    function markPagesDirty(pageIndices = null, dirtyLayerId = null) {
       if (!state.project) return;
       const pages = state.project.pages || [];
       let indices;
@@ -14998,7 +14976,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       }
       for (const idx of indices) {
         const pg = pages[idx];
-        if (pg) pg._pngDirty = true;
+        if (pg) {
+          pg._pngDirty = true;
+          if (!pg._dirtyLayers) pg._dirtyLayers = new Set();
+          pg._dirtyLayers.add(dirtyLayerId || '*');
+        }
         if (idx === 0) state.project._thumbDirty = true;
       }
     }
@@ -15011,32 +14993,34 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     function scheduleAutoSave(skipDirtyMark = false) {
       if (state.project) {
         if (!skipDirtyMark) markPagesDirty(null);
+        const wasDirty = !!state.project.localModifiedAfterSync;
         state.project.updatedAt = Date.now();
         state.project.localModifiedAfterSync = true;
-        updateDriveUI();
+        if (!wasDirty) updateDriveUI();
       }
-      $('#hdr-save-status').textContent = '保存中...';
+      const saveLbl = $('#hdr-save-status');
+      if (saveLbl && saveLbl.textContent !== '保存中...') saveLbl.textContent = '保存中...';
       clearTimeout(saveTimer);
       const runSave = async () => {
         if (!state.project) return;
-        if (isDrawingBusy()) {
+        if (isDrawingBusy() || (Date.now() - lastStrokeEndTime < 2200)) {
           clearTimeout(saveTimer);
-          saveTimer = setTimeout(runSave, 1000);
+          saveTimer = setTimeout(runSave, 1200);
           return;
         }
         try {
           await dbPutProject(serializeProject(state.project));
-          $('#hdr-save-status').textContent = '保存済';
+          if (saveLbl) saveLbl.textContent = '保存済';
           if (gdriveState.connected && gdriveState.autoSync) scheduleDriveAutoSync();
         } catch (_) {
-          $('#hdr-save-status').textContent = '保存エラー';
+          if (saveLbl) saveLbl.textContent = '保存エラー';
         }
       };
-      saveTimer = setTimeout(runSave, 1600);
+      saveTimer = setTimeout(runSave, 2800);
     }
 
-    function scheduleSaveAndThumbs(dirtyPageIndices = null) {
-      markPagesDirty(dirtyPageIndices);
+    function scheduleSaveAndThumbs(dirtyPageIndices = null, dirtyLayerId = null) {
+      markPagesDirty(dirtyPageIndices, dirtyLayerId);
       scheduleAutoSave(true);
       if ($('#tab-pages').classList.contains('hidden')) return;
       if (Array.isArray(dirtyPageIndices)) {
@@ -17724,7 +17708,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       renderLayersPanel: () => typeof renderLayersPanel === 'function' && renderLayersPanel(),
       scheduleSaveAndThumbs: (idxs) => typeof scheduleSaveAndThumbs === 'function' && scheduleSaveAndThumbs(idxs),
       clearStrokeRenderCache: () => clearStrokeRenderCache(),
-      resizeStageCanvas: () => resizeStageCanvas()
+      resizeStageCanvas: () => resizeStageCanvas(),
+      isCanvasNonEmpty: (c) => isCanvasNonEmpty(c)
     };
 
     let _appInitialized = false;
@@ -18794,11 +18779,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
     function canvasHasPixels(canvas) {
       if (!canvas) return false;
-      const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
-      const u32 = new Uint32Array(data.buffer);
-      for (let i = 0; i < u32.length; i++) {
-        if (u32[i] !== 0) return true;
-      }
+      if (api && typeof api.isCanvasNonEmpty === 'function') return api.isCanvasNonEmpty(canvas);
       return false;
     }
 
@@ -19305,11 +19286,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
         function canvasHasPixels(canvas) {
           if (!canvas) return false;
-          const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
-          const u32 = new Uint32Array(data.buffer);
-          for (let i = 0; i < u32.length; i++) {
-            if (u32[i] !== 0) return true;
-          }
+          if (api && typeof api.isCanvasNonEmpty === 'function') return api.isCanvasNonEmpty(canvas);
           return false;
         }
 
@@ -20318,6 +20295,23 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           <div id="hcp-sec-view" class="mbns-aio-hidden space-y-1.5 max-w-[340px]">
             <div class="text-[10px] font-bold text-sky-300 px-0.5">表示・ズーム・キャンバス回転</div>
             <div id="hcp-slot-view"></div>
+            <div class="pt-1.5 mt-1 border-t border-[#34343c] space-y-1">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="font-bold text-amber-300">🖋 ペン先ズレ微調整 (px)</span>
+                <button type="button" id="hcp-pen-cal-reset" class="px-1.5 py-0.5 rounded bg-[#2b2b30] hover:bg-[#3a3a44] text-slate-300 text-[9px] transition">0に戻す</button>
+              </div>
+              <div class="flex items-center gap-2 text-[10px] text-slate-300">
+                <label class="flex items-center gap-1">
+                  <span>横X</span>
+                  <input id="hcp-pen-ox" type="number" min="-80" max="80" step="1" value="0" class="w-14 px-1.5 py-0.5 rounded bg-[#141419] border border-[#3f3f46] text-right text-white font-mono" />
+                </label>
+                <label class="flex items-center gap-1">
+                  <span>縦Y</span>
+                  <input id="hcp-pen-oy" type="number" min="-80" max="80" step="1" value="0" class="w-14 px-1.5 py-0.5 rounded bg-[#141419] border border-[#3f3f46] text-right text-white font-mono" />
+                </label>
+                <span class="text-[9px] text-slate-400">液タブ専用</span>
+              </div>
+            </div>
           </div>
           <div id="hcp-sec-more" class="mbns-aio-hidden space-y-2">
             <div class="text-[10px] font-bold text-slate-300 px-0.5">連携・書き出し・画面</div>
@@ -20538,6 +20532,47 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         btnMore.addEventListener('click', (e) => { e.stopPropagation(); openMenu('more', btnMore); });
 
         popover.querySelector('#hcp-btn-expand-all')?.addEventListener('click', () => applyCompactMode(true));
+
+        (() => {
+          const CAL_KEY = 'mbns_pen_offset_cal_v1';
+          const oxInput = popover.querySelector('#hcp-pen-ox');
+          const oyInput = popover.querySelector('#hcp-pen-oy');
+          const resetBtn = popover.querySelector('#hcp-pen-cal-reset');
+          const st = api ? api.getState() : null;
+          if (!st || !oxInput || !oyInput) return;
+          try {
+            const saved = JSON.parse(localStorage.getItem(CAL_KEY) || 'null');
+            if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+              st.prefs.penOffsetX = Math.max(-80, Math.min(80, Math.round(saved.x)));
+              st.prefs.penOffsetY = Math.max(-80, Math.min(80, Math.round(saved.y)));
+            }
+          } catch (_) {}
+          const syncInputs = () => {
+            oxInput.value = String(st.prefs.penOffsetX || 0);
+            oyInput.value = String(st.prefs.penOffsetY || 0);
+          };
+          const saveCal = () => {
+            const vx = Math.max(-80, Math.min(80, Math.round(Number(oxInput.value) || 0)));
+            const vy = Math.max(-80, Math.min(80, Math.round(Number(oyInput.value) || 0)));
+            st.prefs.penOffsetX = vx;
+            st.prefs.penOffsetY = vy;
+            try { localStorage.setItem(CAL_KEY, JSON.stringify({ x: vx, y: vy })); } catch (_) {}
+          };
+          oxInput.addEventListener('input', saveCal);
+          oyInput.addEventListener('input', saveCal);
+          oxInput.addEventListener('keydown', (e) => e.stopPropagation());
+          oyInput.addEventListener('keydown', (e) => e.stopPropagation());
+          if (resetBtn) {
+            resetBtn.addEventListener('click', () => {
+              st.prefs.penOffsetX = 0;
+              st.prefs.penOffsetY = 0;
+              syncInputs();
+              saveCal();
+              if (api) api.showToast('ペン先補正を (0, 0) に戻しました', 1300);
+            });
+          }
+          syncInputs();
+        })();
         btnCollapse.addEventListener('click', () => applyCompactMode(false));
 
         if (snapGroup) {
@@ -20667,12 +20702,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (!canvas || !canvas.width || !canvas.height) return false;
       const hit = pixelCache.get(canvas);
       if (hit && hit.rev === cacheRevision) return hit.has;
-      const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data;
-      const u32 = new Uint32Array(data.buffer);
-      let has = false;
-      for (let i = 0; i < u32.length; i++) {
-        if (u32[i] !== 0) { has = true; break; }
-      }
+      const has = (api && typeof api.isCanvasNonEmpty === 'function') ? api.isCanvasNonEmpty(canvas) : false;
       pixelCache.set(canvas, { rev: cacheRevision, has });
       return has;
     }
