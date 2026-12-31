@@ -440,8 +440,15 @@
             <button id="btn-add-2p" class="px-2 py-1 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-[11px] text-sky-200 font-semibold transition">+見開き2P</button>
           </div>
         </div>
-        <p class="text-[10px] text-slate-500">ドラッグまたは ▲▼ でページ順を並べ替えできます</p>
-        <div id="page-list" class="space-y-2"></div>
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="text-[10px] text-slate-500 truncate">ドラッグ / ▲▼ で並替</span>
+          <div id="pg-thumb-size-group" class="flex items-center gap-0.5 bg-[#16161b] border border-[#3f3f46] rounded-lg p-0.5 text-[10px] shrink-0" title="ページ一覧の画像サイズを切替">
+            <button type="button" data-pgsize="lg" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">大</button>
+            <button type="button" data-pgsize="md" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">中(2列)</button>
+            <button type="button" data-pgsize="sm" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">小</button>
+          </div>
+        </div>
+        <div id="page-list" class="space-y-2.5"></div>
       </div>
 
       <!-- TAB 2: SCRIPT & DIALOGUE PANEL -->
@@ -4384,14 +4391,32 @@
       }
     }
 
-    function renderPageThumbnailDataURL(page, maxW = 160) {
+    function getThumbRenderSignature(preset = getPreset()) {
+      const defs = getLayerDefs();
+      return [
+        preset.canvasW, preset.canvasH,
+        state.layers.paper.visible ? 1 : 0,
+        state.layers.panels.visible ? 1 : 0,
+        state.layers.bubbles.visible ? 1 : 0,
+        defs.map(d => `${d.id}:${d.visible ? 1 : 0}:${d.opacity}:${d.blendMode}:${d.clipping ? 1 : 0}:${d.whiteBorder ? 1 : 0}:${d.whiteBorderWidth}`).join('|')
+      ].join('#');
+    }
+
+    function renderPageThumbnailDataURL(page, maxW = 160, forceRefresh = false) {
       const preset = getPreset();
+      const sig = getThumbRenderSignature(preset);
+      const cached = page && page._thumbCache;
+      if (!forceRefresh && cached && cached.sig === sig && cached.maxW >= maxW && cached.url) {
+        return cached.url;
+      }
       const scale = maxW / preset.canvasW;
-      const c = createLayerCanvas(Math.round(preset.canvasW * scale), Math.round(preset.canvasH * scale));
+      const c = createLayerCanvas(Math.max(1, Math.round(preset.canvasW * scale)), Math.max(1, Math.round(preset.canvasH * scale)));
       const ctx = c.getContext('2d');
       ctx.scale(scale, scale);
       renderSinglePageToContext(ctx, page, preset, 0, false);
-      return c.toDataURL('image/jpeg', 0.75);
+      const url = c.toDataURL('image/jpeg', 0.84);
+      if (page) page._thumbCache = { sig, maxW, url };
+      return url;
     }
 
     /* =========================================================================
@@ -14639,37 +14664,113 @@ stageCanvas.addEventListener('pointerleave', () => {
       scheduleSaveAndThumbs(); showToast(`P${idx + 1} を複製しました`);
     }
 
+    const PAGE_LIST_SIZE_KEY = 'mbns_page_list_size_v1';
+    let pageListThumbSize = (() => {
+      try {
+        const v = localStorage.getItem(PAGE_LIST_SIZE_KEY);
+        if (v === 'lg' || v === 'md' || v === 'sm') return v;
+      } catch (_) {}
+      return 'lg';
+    })();
+
+    function getPageListThumbMaxW() {
+      if (pageListThumbSize === 'lg') return 320;
+      if (pageListThumbSize === 'md') return 200;
+      return 160;
+    }
+
+    function syncPageSizeButtons() {
+      $$('#pg-thumb-size-group .pg-size-btn').forEach(btn => {
+        const active = btn.dataset.pgsize === pageListThumbSize;
+        btn.className = `pg-size-btn px-2 py-0.5 rounded-md font-semibold transition ${active ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200'}`;
+      });
+    }
+
     function renderPagesPanel() {
       const list = $('#page-list'); if (!state.project) return;
+      syncPageSizeButtons();
       const total = state.project.pages.length, activeSlotIndices = new Set(getActiveLayout().slots.map(s => s.pageIdx));
+      const mode = pageListThumbSize;
+      const thumbMaxW = getPageListThumbMaxW();
+      list.className = mode === 'md' ? 'grid grid-cols-2 gap-2' : 'space-y-2.5';
       list.innerHTML = '';
       state.project.pages.forEach((pg, idx) => {
         const isCur = idx === state.currentPageIdx, isPartner = !isCur && activeSlotIndices.has(idx);
         const card = document.createElement('div');
         card.dataset.pageIdx = String(idx);
         card.draggable = total > 1;
-        card.className = `flex items-stretch gap-2 p-2 rounded-xl border cursor-pointer transition ${isCur ? 'bg-[#2a3444] border-sky-400' : isPartner ? 'bg-[#242c38] border-sky-500/45' : 'bg-[#2b2b30] border-[#3f3f46] hover:border-[#555560]'}`;
-        card.innerHTML = `
-          ${total > 1 ? '<div class="pg-drag-handle flex items-center text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing text-xs leading-none select-none shrink-0" title="ドラッグで並べ替え">⋮⋮</div>' : ''}
-          <img src="${renderPageThumbnailDataURL(pg, 96)}" draggable="false" class="pg-thumb w-14 h-20 object-contain bg-white rounded border border-[#3f3f46] shrink-0" />
-          <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
+        const borderCls = isCur
+          ? 'bg-[#2a3444] border-sky-400 shadow-md shadow-sky-950/40'
+          : isPartner
+            ? 'bg-[#242c38] border-sky-500/45'
+            : 'bg-[#2b2b30] border-[#3f3f46] hover:border-[#555560]';
+        const thumbUrl = renderPageThumbnailDataURL(pg, thumbMaxW);
+        const roleBadgeCls = idx === 0 ? 'bg-amber-500/20 text-amber-200' : 'bg-[#1d1d23] text-slate-400';
+
+        if (mode === 'lg') {
+          card.className = `flex flex-col gap-1.5 p-2 rounded-xl border cursor-pointer transition ${borderCls}`;
+          card.innerHTML = `
             <div class="flex items-center justify-between gap-1">
-              <div class="flex items-center gap-1 min-w-0">
-                <span class="font-bold text-xs ${isCur ? 'text-sky-300' : 'text-slate-200'}">P${idx + 1}</span>
-                <span class="text-[9px] px-1.5 py-0.5 rounded ${idx === 0 ? 'bg-amber-500/20 text-amber-200' : 'bg-[#1d1d23] text-slate-400'}">${getPageRoleLabel(idx, total)}</span>
+              <div class="flex items-center gap-1.5 min-w-0">
+                ${total > 1 ? '<span class="pg-drag-handle text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing text-xs leading-none select-none shrink-0" title="ドラッグで並べ替え">⋮⋮</span>' : ''}
+                <span class="font-bold text-xs ${isCur ? 'text-sky-300' : 'text-slate-100'} shrink-0">P${idx + 1}</span>
+                <span class="text-[9px] px-1.5 py-0.5 rounded truncate ${roleBadgeCls}">${getPageRoleLabel(idx, total)}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
                 <button class="pg-up px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300 disabled:opacity-30" ${idx === 0 ? 'disabled' : ''} title="前のページへ移動">▲</button>
                 <button class="pg-dn px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300 disabled:opacity-30" ${idx === total - 1 ? 'disabled' : ''} title="次のページへ移動">▼</button>
+                <button class="pg-dup px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300" title="このページを複製">複製</button>
+                ${total > 1 ? '<button class="pg-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300" title="このページを削除">削除</button>' : ''}
               </div>
             </div>
-            <input type="text" value="${escapeAttr(pg.memo || '')}" placeholder="ページメモ..." class="pg-memo w-full bg-[#18181d] border border-[#34343c] rounded px-1.5 py-1 text-[10px] text-slate-200 focus:outline-none focus:border-sky-400" onclick="event.stopPropagation()" />
-            <div class="flex items-center justify-end gap-1" onclick="event.stopPropagation()">
-              <button class="pg-dup px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300">複製</button>
-              ${total > 1 ? '<button class="pg-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300">削除</button>' : ''}
+            <img src="${thumbUrl}" draggable="false" class="pg-thumb w-full aspect-[5/7] object-contain bg-white rounded-lg border border-[#3f3f46]" />
+            <input type="text" value="${escapeAttr(pg.memo || '')}" placeholder="ページメモ..." class="pg-memo w-full bg-[#18181d] border border-[#34343c] rounded px-2 py-1 text-[10px] text-slate-200 focus:outline-none focus:border-sky-400" onclick="event.stopPropagation()" />
+          `;
+        } else if (mode === 'md') {
+          card.className = `flex flex-col gap-1 p-1.5 rounded-xl border cursor-pointer transition ${borderCls}`;
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-0.5">
+              <div class="flex items-center gap-1 min-w-0">
+                ${total > 1 ? '<span class="pg-drag-handle text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing text-[10px] leading-none select-none shrink-0" title="ドラッグで並べ替え">⋮⋮</span>' : ''}
+                <span class="font-bold text-[11px] ${isCur ? 'text-sky-300' : 'text-slate-100'} shrink-0">P${idx + 1}</span>
+                <span class="text-[8px] px-1 py-0.2 rounded truncate ${roleBadgeCls}">${getPageRoleLabel(idx, total)}</span>
+              </div>
+              <div class="flex items-center gap-0.5 shrink-0" onclick="event.stopPropagation()">
+                <button class="pg-up px-1 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[9px] text-slate-300 disabled:opacity-30" ${idx === 0 ? 'disabled' : ''} title="前へ">▲</button>
+                <button class="pg-dn px-1 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[9px] text-slate-300 disabled:opacity-30" ${idx === total - 1 ? 'disabled' : ''} title="次へ">▼</button>
+              </div>
             </div>
-          </div>
-        `;
+            <img src="${thumbUrl}" draggable="false" class="pg-thumb w-full aspect-[5/7] object-contain bg-white rounded-md border border-[#3f3f46]" />
+            <input type="text" value="${escapeAttr(pg.memo || '')}" placeholder="メモ..." class="pg-memo w-full bg-[#18181d] border border-[#34343c] rounded px-1.5 py-0.5 text-[9px] text-slate-200 focus:outline-none focus:border-sky-400" onclick="event.stopPropagation()" />
+            <div class="flex items-center justify-end gap-1" onclick="event.stopPropagation()">
+              <button class="pg-dup px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[9px] text-slate-300">複製</button>
+              ${total > 1 ? '<button class="pg-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[9px] text-rose-300">削除</button>' : ''}
+            </div>
+          `;
+        } else {
+          card.className = `flex items-stretch gap-2 p-2 rounded-xl border cursor-pointer transition ${borderCls}`;
+          card.innerHTML = `
+            ${total > 1 ? '<div class="pg-drag-handle flex items-center text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing text-xs leading-none select-none shrink-0" title="ドラッグで並べ替え">⋮⋮</div>' : ''}
+            <img src="${thumbUrl}" draggable="false" class="pg-thumb w-20 h-28 object-contain bg-white rounded border border-[#3f3f46] shrink-0" />
+            <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
+              <div class="flex items-center justify-between gap-1">
+                <div class="flex items-center gap-1 min-w-0">
+                  <span class="font-bold text-xs ${isCur ? 'text-sky-300' : 'text-slate-200'}">P${idx + 1}</span>
+                  <span class="text-[9px] px-1.5 py-0.5 rounded ${roleBadgeCls}">${getPageRoleLabel(idx, total)}</span>
+                </div>
+                <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                  <button class="pg-up px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300 disabled:opacity-30" ${idx === 0 ? 'disabled' : ''} title="前のページへ移動">▲</button>
+                  <button class="pg-dn px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300 disabled:opacity-30" ${idx === total - 1 ? 'disabled' : ''} title="次のページへ移動">▼</button>
+                </div>
+              </div>
+              <input type="text" value="${escapeAttr(pg.memo || '')}" placeholder="ページメモ..." class="pg-memo w-full bg-[#18181d] border border-[#34343c] rounded px-1.5 py-1 text-[10px] text-slate-200 focus:outline-none focus:border-sky-400" onclick="event.stopPropagation()" />
+              <div class="flex items-center justify-end gap-1" onclick="event.stopPropagation()">
+                <button class="pg-dup px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300">複製</button>
+                ${total > 1 ? '<button class="pg-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300">削除</button>' : ''}
+              </div>
+            </div>
+          `;
+        }
         card.onclick = () => {
           if (state.lasso && state.lasso.mode === 'transform') commitLasso();
           else if (state.lasso && state.lasso.mode === 'polygon') cancelPolygonSelection();
@@ -14742,7 +14843,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         el.draggable = total > 1;
         el.className = 'bg-[#222227] border border-[#3f3f46] hover:border-sky-400 rounded-xl p-2 cursor-pointer transition flex flex-col gap-1.5';
         el.innerHTML = `
-          <img src="${renderPageThumbnailDataURL(pg, 220)}" draggable="false" class="w-full aspect-[5/7] object-contain bg-white rounded-lg" />
+          <img src="${renderPageThumbnailDataURL(pg, 300)}" draggable="false" class="w-full aspect-[5/7] object-contain bg-white rounded-lg" />
           <div class="flex items-center justify-between text-xs px-1 gap-1">
             <div class="flex items-center gap-1 min-w-0">
               <span class="font-bold text-sky-300 shrink-0">P${idx + 1}</span>
@@ -15154,6 +15255,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         const pg = pages[idx];
         if (pg) {
           pg._pngDirty = true;
+          pg._thumbCache = null;
           if (!pg._dirtyLayers) pg._dirtyLayers = new Set();
           pg._dirtyLayers.add(dirtyLayerId || '*');
         }
@@ -15212,7 +15314,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         let patchedAll = true;
         for (const idx of indices) {
           const pg = state.project.pages[idx], img = $(`#page-list [data-page-idx="${idx}"] img.pg-thumb`);
-          if (pg && img) img.src = renderPageThumbnailDataURL(pg, 96); else patchedAll = false;
+          if (pg && img) img.src = renderPageThumbnailDataURL(pg, getPageListThumbMaxW(), true); else patchedAll = false;
         }
         if (!patchedAll) renderPagesPanel();
       }, 380);
@@ -17250,6 +17352,16 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           $('#tab-script').classList.toggle('hidden', target !== 'script');
           $('#tab-layers').classList.toggle('hidden', target !== 'layers');
           if (target === 'pages') renderPagesPanel();
+        };
+      });
+
+      $$('#pg-thumb-size-group .pg-size-btn').forEach(btn => {
+        btn.onclick = () => {
+          const next = btn.dataset.pgsize;
+          if (next !== 'lg' && next !== 'md' && next !== 'sm') return;
+          pageListThumbSize = next;
+          try { localStorage.setItem(PAGE_LIST_SIZE_KEY, next); } catch (_) {}
+          renderPagesPanel();
         };
       });
 
