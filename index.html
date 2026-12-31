@@ -1881,7 +1881,7 @@
         showHorizon: true
       },
       view: { x: 0, y: 0, scale: 0.45, rotation: 0, flipX: false },
-      prefs: { rotLock: false, penOnly: false, stabilizer: 0 },
+      prefs: { rotLock: false, penOnly: false, stabilizer: 3 },
       ui: {
         toolboxCols: 1,
         toolboxEditMode: false,
@@ -2512,7 +2512,6 @@
 
     function restoreSnapshot(snap) {
       if (!snap || !state.project) return;
-      clearStrokeRenderCache();
       for (const s of snap.snapSlots) {
         const pg = state.project.pages[s.pageIdx];
         if (!pg) continue;
@@ -2555,7 +2554,6 @@
 
     function pushUndo(label = '') {
       if (!state.project) return;
-      clearStrokeRenderCache();
       const layout = getActiveLayout();
       const defs = getDrawableLayerDefs();
       const snapSlots = layout.slots.map(slot => {
@@ -2727,22 +2725,7 @@
 
  
 
-   
-
-let _strokeBelowScratch = null;
-    let _strokeAboveScratch = null;
-    function getStrokeCacheCanvas(isBelow, w, h) {
-      let c = isBelow ? _strokeBelowScratch : _strokeAboveScratch;
-      if (!c) {
-        c = createLayerCanvas(w, h);
-        if (isBelow) _strokeBelowScratch = c; else _strokeAboveScratch = c;
-      } else if (c.width !== w || c.height !== h) {
-        c.width = w; c.height = h;
-      }
-      return c;
-    }
-
-    function buildStrokeRenderCache(targetLayerId) {
+   function buildStrokeRenderCache(targetLayerId) {
       if (!state.project || !targetLayerId) return null;
       const defsBottomUp = [...getLayerDefs()].reverse();
       const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
@@ -2756,17 +2739,6 @@ let _strokeBelowScratch = null;
       const layout = getActiveLayout();
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
       const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
-
-      const cacheKey = [
-        targetLayerId, spreadW, spreadH, Math.round(state.view.scale * 20),
-        layout.slots.map(s => `${s.pageIdx}:${s.offsetX}:${(state.project.pages[s.pageIdx]?.panels || []).length}:${(state.project.pages[s.pageIdx]?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.text}`).join(',')}`).join('|'),
-        defsBottomUp.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join('|'),
-        state.layers.paper.visible?1:0, state.layers.panels.visible?1:0,
-        state.layers.bubbles.visible?1:0, state.layers.guides.visible?1:0,
-        JSON.stringify(state.guides || {})
-      ].join('##');
-
-      if (strokeRenderCache && strokeRenderCache.key === cacheKey) return strokeRenderCache;
 
       const drawCacheLayer = (tCtx, lyr) => {
         if (isPanelsDef(lyr)) {
@@ -2786,32 +2758,37 @@ let _strokeBelowScratch = null;
         }
       };
 
-      const belowCanvas = getStrokeCacheCanvas(true, spreadW, spreadH);
+      const belowCanvas = createLayerCanvas(spreadW, spreadH);
       const bCtx = belowCanvas.getContext('2d');
-      bCtx.clearRect(0, 0, spreadW, spreadH);
       for (const slot of layout.slots) {
         bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
         bCtx.fillRect(slot.offsetX, 0, slot.w, slot.h);
       }
       const belowDefs = defsBottomUp.slice(0, idx);
-      if (belowDefs.length) compositeDrawingLayers(bCtx, belowDefs, spreadW, spreadH, drawCacheLayer);
+      if (belowDefs.length) {
+        compositeDrawingLayers(bCtx, belowDefs, spreadW, spreadH, drawCacheLayer);
+      }
 
-      const aboveCanvas = getStrokeCacheCanvas(false, spreadW, spreadH);
+      const aboveCanvas = createLayerCanvas(spreadW, spreadH);
       const aCtx = aboveCanvas.getContext('2d');
-      aCtx.clearRect(0, 0, spreadW, spreadH);
       const aboveDefs = defsBottomUp.slice(idx + 1);
-      if (aboveDefs.length) compositeDrawingLayers(aCtx, aboveDefs, spreadW, spreadH, drawCacheLayer);
+      if (aboveDefs.length) {
+        compositeDrawingLayers(aCtx, aboveDefs, spreadW, spreadH, drawCacheLayer);
+      }
       if (state.layers.bubbles.visible) {
         for (const slot of layout.slots) {
           const page = state.project.pages[slot.pageIdx];
-          aCtx.save(); aCtx.translate(slot.offsetX, 0);
+          aCtx.save();
+          aCtx.translate(slot.offsetX, 0);
           for (const b of (page.bubbles || [])) drawSpeechBubble(aCtx, b, state.selectedBubble === b);
           aCtx.restore();
         }
       }
       if (state.layers.guides.visible) {
         const isSpread = layout.slots.length === 2;
-        for (const slot of layout.slots) drawManuscriptGuides(aCtx, preset, slot.offsetX, { pageIdx: slot.pageIdx, isSpread });
+        for (const slot of layout.slots) {
+          drawManuscriptGuides(aCtx, preset, slot.offsetX, { pageIdx: slot.pageIdx, isSpread });
+        }
       }
       if (layout.slots.length === 2) {
         const foldX = preset.canvasW;
@@ -2823,17 +2800,10 @@ let _strokeBelowScratch = null;
         aCtx.fillRect(foldX - 24, 0, 48, layout.totalH);
       }
 
-      return { key: cacheKey, layerId: targetLayerId, belowCanvas, aboveCanvas };
+      return { layerId: targetLayerId, belowCanvas, aboveCanvas };
     }
 
     function clearStrokeRenderCache() { strokeRenderCache = null; }
-
-
-
-
-
-
-
 
     function getActiveBrushDisplayDiameter() {
       const t = state.activeTool;
@@ -10393,12 +10363,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         if (activeStroke.isTone) commitToneStroke();
         if (activeStroke.isAlphaBuffered) commitAlphaBufferedStroke();
         if (activeStroke.isMaskedEraser) commitMaskedEraserStroke();
-       
-
- if (activeStroke.isFuchi) commitFuchiStroke();
+        if (activeStroke.isFuchi) commitFuchiStroke();
         const touchedPages = Array.from(activeStroke.lazyUndo.slotMap.keys());
         finalizeLazyStrokeUndo(activeStroke.lazyUndo);
-        activeStroke = null;
+        activeStroke = null; clearStrokeRenderCache();
         scheduleSaveAndThumbs(touchedPages); requestRender();
       }
     }
@@ -18657,8 +18625,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
   </script>
 
 
-
-<!-- ==================== TABLET LAYER COPY & PASTE ADD-ON (v2: Spread-Aware) ==================== -->
+<!-- ==================== TABLET LAYER COPY & PASTE ADD-ON ==================== -->
   <script id="mbns-layer-copy-addon">
   (() => {
     'use strict';
@@ -18688,29 +18655,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       return c;
     }
 
-    /**
-     * 現在表示中のスロット情報を取得（見開き時は slots[0]=左P, slots[1]=右P）
-     */
-    function getActiveSlotsInfo(st) {
-      const pages = (st && st.project && st.project.pages) ? st.project.pages : [];
-      const layout = api.getActiveLayout ? api.getActiveLayout() : null;
-      const slots = (layout && Array.isArray(layout.slots) && layout.slots.length)
-        ? layout.slots.filter(s => pages[s.pageIdx])
-        : (pages[st.currentPageIdx] ? [{ pageIdx: st.currentPageIdx, offsetX: 0 }] : []);
-
-      const isSpread = slots.length === 2;
-      const sorted = slots.map(s => s.pageIdx).sort((a, b) => a - b);
-      const label = isSpread
-        ? `P${sorted[0] + 1}-P${sorted[1] + 1}`
-        : `P${(sorted[0] ?? st.currentPageIdx) + 1}`;
-      return { slots, isSpread, label };
-    }
-
     /* ----- 1. UI INJECTION ----- */
-    document.getElementById('lc-panel-box')?.remove();
-    document.getElementById('lc-hdr-wrap')?.remove();
-    document.getElementById('lc-wand-copy')?.remove();
-
+    // A) Layer panel copy/paste bar (right below the layer action buttons)
     const psdImportBtn = document.getElementById('btn-import-psd-layer');
     const toolbarGrid = psdImportBtn ? psdImportBtn.parentElement : null;
     const panelBox = document.createElement('div');
@@ -18718,10 +18664,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     panelBox.className = 'mb-2 p-2 rounded-xl bg-[#222229] border border-sky-500/35 space-y-1.5 text-[11px]';
     panelBox.innerHTML = `
       <div class="grid grid-cols-2 gap-1.5">
-        <button type="button" id="lc-btn-copy-layer" class="px-2 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/50 text-sky-100 font-semibold transition flex items-center justify-center gap-1" title="現在ページ（見開き時は左右2Pまとめて）の選択中レイヤーまたはフォルダをコピー">
+        <button type="button" id="lc-btn-copy-layer" class="px-2 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/50 text-sky-100 font-semibold transition flex items-center justify-center gap-1" title="現在ページの選択中レイヤー（またはフォルダ）をコピー">
           <span>📋 レイヤーコピー</span>
         </button>
-        <button type="button" id="lc-btn-paste-layer" disabled class="px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold transition flex items-center justify-center gap-1" title="コピーした内容を現在のページ（または見開き）へ貼り付け">
+        <button type="button" id="lc-btn-paste-layer" disabled class="px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold transition flex items-center justify-center gap-1" title="コピーした内容を現在のページへ貼り付け">
           <span>📥 現在Pへ貼付</span>
         </button>
       </div>
@@ -18731,7 +18677,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           <span>新規レイヤーに貼付</span>
         </label>
         <div class="flex items-center gap-1 min-w-0">
-          <span id="lc-status-label" class="text-slate-400 truncate max-w-[115px]">未コピー</span>
+          <span id="lc-status-label" class="text-slate-400 truncate max-w-[110px]">未コピー</span>
           <button type="button" id="lc-btn-clear" class="hidden px-1.5 py-0.2 rounded bg-[#2e2e36] hover:bg-rose-600/40 text-slate-300 hover:text-white text-[9px]" title="コピー内容をクリア">✕</button>
         </div>
       </div>
@@ -18740,11 +18686,12 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       toolbarGrid.parentElement.insertBefore(panelBox, toolbarGrid.nextSibling);
     }
 
+    // B) Top header quick-paste pill (visible only while something is copied)
     const hdrWrap = document.createElement('div');
     hdrWrap.id = 'lc-hdr-wrap';
     hdrWrap.className = 'hidden items-center gap-0.5 bg-emerald-600/25 border border-emerald-400/60 rounded-lg p-0.5 shrink-0';
     hdrWrap.innerHTML = `
-      <button type="button" id="lc-hdr-paste" class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition" title="コピー中のレイヤーを現在のページ（または見開き）へ貼り付け">📥 貼付</button>
+      <button type="button" id="lc-hdr-paste" class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition" title="コピー中のレイヤーを現在のページへ貼り付け">📥 貼付</button>
       <button type="button" id="lc-hdr-clear" class="px-1.5 py-0.5 rounded-md hover:bg-rose-600/40 text-emerald-200 hover:text-white text-[10px] transition" title="コピー内容をクリア">✕</button>
     `;
     const anchorTopBtn = document.getElementById('btn-ai-panel-top') || document.getElementById('btn-gdrive-top');
@@ -18752,13 +18699,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       anchorTopBtn.parentElement.insertBefore(hdrWrap, anchorTopBtn);
     }
 
+    // C) Selection bar ("#wand-bar") copy button for partial tablet copy
     const wandBar = document.getElementById('wand-bar');
     if (wandBar) {
       const wandCopyBtn = document.createElement('button');
       wandCopyBtn.type = 'button';
       wandCopyBtn.id = 'lc-wand-copy';
       wandCopyBtn.className = 'px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold';
-      wandCopyBtn.title = '選択範囲をコピーして別ページ・別見開きへ貼り付けできるようにする';
+      wandCopyBtn.title = '選択範囲をコピーして別ページへ貼り付けできるようにする';
       wandCopyBtn.textContent = '📋 コピー';
       const wandDup = document.getElementById('wand-duplicate');
       if (wandDup) wandBar.insertBefore(wandCopyBtn, wandDup);
@@ -18781,17 +18729,13 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
       if (hasClip) {
         const tag = layerClipboard.isPartial ? '選択' : (layerClipboard.mode === 'folder' ? 'フォルダ' : '');
-        const text = `${layerClipboard.srcScopeLabel} ${layerClipboard.srcLabel}${tag ? `(${tag})` : ''}`;
+        const text = `P${layerClipboard.srcPageIdx + 1} ${layerClipboard.srcLabel}${tag ? `(${tag})` : ''}`;
         if (statusEl) {
           statusEl.textContent = text;
           statusEl.className = 'text-emerald-300 font-semibold truncate max-w-[115px]';
           statusEl.title = text;
         }
-        if (hdrPaste) {
-          hdrPaste.textContent = layerClipboard.isSpread
-            ? `📥 見開き貼付 (${layerClipboard.srcLabel})`
-            : `📥 貼付 (${layerClipboard.srcLabel})`;
-        }
+        if (hdrPaste) hdrPaste.textContent = `📥 貼付 (${layerClipboard.srcLabel})`;
       } else {
         if (statusEl) {
           statusEl.textContent = '未コピー';
@@ -18807,12 +18751,13 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       api.showToast('レイヤーのコピー内容をクリアしました', 1200);
     }
 
-    /* ----- 3. COPY ACTIONS (SINGLE OR SPREAD 2P) ----- */
+    /* ----- 3. COPY ACTIONS ----- */
     function copyActiveLayerFromCurrentPage() {
       const st = api.getState();
       if (!st || !st.project) return;
-      const info = getActiveSlotsInfo(st);
-      if (!info.slots.length) return;
+      const pageIdx = st.currentPageIdx;
+      const page = st.project.pages[pageIdx];
+      if (!page) return;
 
       const preset = api.getPreset();
       const defs = api.getLayerDefs();
@@ -18824,49 +18769,48 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         return;
       }
 
-      const targetDefs = activeDef.type === 'folder'
-        ? defs.filter(d => isDrawableDef(d) && d.parentId === activeDef.id)
-        : [activeDef];
-
-      let totalCopiedCanvases = 0;
-      const slotClips = info.slots.map((slot, slotIdx) => {
-        const page = st.project.pages[slot.pageIdx];
+      if (activeDef.type === 'folder') {
+        const kids = defs.filter(d => isDrawableDef(d) && d.parentId === activeDef.id);
         const items = [];
-        for (const d of targetDefs) {
-          const src = api.ensurePageLayerCanvas(page, d.id, preset);
+        for (const k of kids) {
+          const src = api.ensurePageLayerCanvas(page, k.id, preset);
           if (canvasHasPixels(src)) {
-            items.push({ layerId: d.id, label: d.label, canvas: cloneCanvas(src) });
-            totalCopiedCanvases++;
+            items.push({ layerId: k.id, label: k.label, canvas: cloneCanvas(src) });
           }
         }
-        return {
-          side: info.isSpread ? (slotIdx === 0 ? 'left' : 'right') : 'single',
-          srcPageIdx: slot.pageIdx,
+        if (!items.length) {
+          api.showToast(`フォルダ「${activeDef.label}」にコピーできる描画内容がありません`, 1800);
+          return;
+        }
+        layerClipboard = {
+          mode: 'folder',
+          isPartial: false,
+          srcPageIdx: pageIdx,
+          srcLayerId: activeDef.id,
+          srcLabel: activeDef.label,
           items
         };
-      });
+        updateClipboardUI();
+        api.showToast(`P${pageIdx + 1} フォルダ「${activeDef.label}」（${items.length}枚）をコピーしました。別ページで「📥 貼付」をタップ`, 2400);
+        return;
+      }
 
-      if (totalCopiedCanvases === 0) {
-        api.showToast(`${info.label}「${activeDef.label}」にはコピーできる描画内容がありません`, 1800);
+      const src = api.ensurePageLayerCanvas(page, activeDef.id, preset);
+      if (!canvasHasPixels(src)) {
+        api.showToast(`P${pageIdx + 1}「${activeDef.label}」には描画内容がありません`, 1800);
         return;
       }
 
       layerClipboard = {
-        mode: activeDef.type === 'folder' ? 'folder' : 'layer',
+        mode: 'layer',
         isPartial: false,
-        isSpread: info.isSpread,
-        srcScopeLabel: info.label,
+        srcPageIdx: pageIdx,
         srcLayerId: activeDef.id,
         srcLabel: activeDef.label,
-        slotClips
+        items: [{ layerId: activeDef.id, label: activeDef.label, canvas: cloneCanvas(src) }]
       };
       updateClipboardUI();
-      api.showToast(
-        info.isSpread
-          ? `見開き ${info.label}「${activeDef.label}」をまとめてコピーしました。別見開きで「📥 見開き貼付」をタップ`
-          : `${info.label}「${activeDef.label}」をコピーしました。別ページで「📥 貼付」をタップ`,
-        2400
-      );
+      api.showToast(`P${pageIdx + 1}「${activeDef.label}」をコピーしました。別ページで「📥 貼付」をタップ`, 2400);
     }
 
     function copyWandSelectionForPage() {
@@ -18874,9 +18818,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (!st || !st.project || !st.wandSelection || !st.wandSelection.maskCanvas) return;
 
       const sel = st.wandSelection;
-      const info = getActiveSlotsInfo(st);
-      if (!info.slots.length) return;
-
+      const layout = api.getActiveLayout();
       const preset = api.getPreset();
       const defs = api.getLayerDefs();
       const activeDef = defs.find(d => d.id === st.activeLayer);
@@ -18886,160 +18828,100 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         return;
       }
 
+      const b = sel.bounds || { minX: 0, maxX: 0 };
+      const selCx = (b.minX + b.maxX) * 0.5;
+      const srcSlot = layout.slots.find(s => selCx >= s.offsetX && selCx < s.offsetX + s.w)
+        || layout.slots.find(s => s.pageIdx === st.currentPageIdx)
+        || layout.slots[0];
+      if (!srcSlot) return;
+
+      const srcPage = st.project.pages[srcSlot.pageIdx];
       const targetDefs = activeDef.type === 'folder'
         ? defs.filter(d => isDrawableDef(d) && d.parentId === activeDef.id)
         : [activeDef];
 
-      let totalCopiedCanvases = 0;
-      const slotClips = info.slots.map((slot, slotIdx) => {
-        const srcPage = st.project.pages[slot.pageIdx];
-        const items = [];
-        for (const d of targetDefs) {
-          const src = api.ensurePageLayerCanvas(srcPage, d.id, preset);
-          const masked = api.createLayerCanvas(preset.canvasW, preset.canvasH);
-          const mCtx = masked.getContext('2d');
-          mCtx.drawImage(src, 0, 0);
-          mCtx.globalCompositeOperation = 'destination-in';
-          mCtx.drawImage(sel.maskCanvas, -slot.offsetX, 0);
-          if (canvasHasPixels(masked)) {
-            items.push({ layerId: d.id, label: d.label, canvas: masked });
-            totalCopiedCanvases++;
-          }
+      const items = [];
+      for (const d of targetDefs) {
+        const src = api.ensurePageLayerCanvas(srcPage, d.id, preset);
+        const masked = api.createLayerCanvas(preset.canvasW, preset.canvasH);
+        const mCtx = masked.getContext('2d');
+        mCtx.drawImage(src, 0, 0);
+        mCtx.globalCompositeOperation = 'destination-in';
+        mCtx.drawImage(sel.maskCanvas, -srcSlot.offsetX, 0);
+        if (canvasHasPixels(masked)) {
+          items.push({ layerId: d.id, label: d.label, canvas: masked });
         }
-        return {
-          side: info.isSpread ? (slotIdx === 0 ? 'left' : 'right') : 'single',
-          srcPageIdx: slot.pageIdx,
-          items
-        };
-      });
+      }
 
-      if (totalCopiedCanvases === 0) {
+      if (!items.length) {
         api.showToast('選択範囲内にコピーできる描画内容がありません', 1800);
         return;
       }
 
-      const nonEmptySlots = slotClips.filter(sc => sc.items.length > 0);
-      const isSpreadClip = info.isSpread && nonEmptySlots.length > 1;
-      const finalSlotClips = isSpreadClip ? slotClips : [nonEmptySlots[0]];
-      const scopeLabel = isSpreadClip
-        ? info.label
-        : `P${nonEmptySlots[0].srcPageIdx + 1}`;
-
       layerClipboard = {
         mode: activeDef.type === 'folder' ? 'folder' : 'layer',
         isPartial: true,
-        isSpread: isSpreadClip,
-        srcScopeLabel: scopeLabel,
+        srcPageIdx: srcSlot.pageIdx,
         srcLayerId: activeDef.id,
         srcLabel: activeDef.label,
-        slotClips: finalSlotClips
+        items
       };
       updateClipboardUI();
-      api.showToast(
-        isSpreadClip
-          ? `見開き ${scopeLabel}「${activeDef.label}」の選択範囲をコピーしました`
-          : `${scopeLabel}「${activeDef.label}」の選択範囲をコピーしました`,
-        2400
-      );
+      api.showToast(`P${srcSlot.pageIdx + 1}「${activeDef.label}」の選択範囲をコピーしました。別ページで「📥 貼付」をタップ`, 2400);
     }
 
-    /* ----- 4. PASTE ACTION (SINGLE OR SPREAD 2P) ----- */
-    function resolvePastePairs(st, clip) {
-      const info = getActiveSlotsInfo(st);
-      if (!info.slots.length || !clip || !clip.slotClips || !clip.slotClips.length) {
-        return { pairs: [], targetLabel: '' };
-      }
-
-      // 見開きコピー → 見開き貼付（左→左、右→右）
-      if (clip.isSpread && info.isSpread) {
-        const pairs = [];
-        for (let i = 0; i < 2; i++) {
-          const sc = clip.slotClips[i];
-          if (sc && sc.items.length) {
-            pairs.push({ pageIdx: info.slots[i].pageIdx, items: sc.items });
-          }
-        }
-        return { pairs, targetLabel: info.label };
-      }
-
-      // 見開きコピー → 単ページ貼付（描画がある側、両方ある場合は右ページ優先）
-      if (clip.isSpread && !info.isSpread) {
-        const rightClip = clip.slotClips[1];
-        const leftClip = clip.slotClips[0];
-        const chosen = (rightClip && rightClip.items.length) ? rightClip : leftClip;
-        const pairs = (chosen && chosen.items.length)
-          ? [{ pageIdx: info.slots[0].pageIdx, items: chosen.items }]
-          : [];
-        return { pairs, targetLabel: `P${info.slots[0].pageIdx + 1}` };
-      }
-
-      // 単ページコピー → 現在選択中ページへ貼付
-      const sc = clip.slotClips[0];
-      const pairs = (sc && sc.items.length)
-        ? [{ pageIdx: st.currentPageIdx, items: sc.items }]
-        : [];
-      return { pairs, targetLabel: `P${st.currentPageIdx + 1}` };
-    }
-
+    /* ----- 4. PASTE ACTION ----- */
     function pasteClipboardToCurrentPage() {
       const st = api.getState();
-      if (!st || !st.project || !layerClipboard) {
+      if (!st || !st.project || !layerClipboard || !layerClipboard.items.length) {
         api.showToast('先にレイヤーまたは選択範囲をコピーしてください', 1600);
         return;
       }
 
-      const { pairs, targetLabel } = resolvePastePairs(st, layerClipboard);
-      if (!pairs.length) {
-        api.showToast('貼り付けできる描画データがありません', 1600);
-        return;
-      }
+      const pageIdx = st.currentPageIdx;
+      const page = st.project.pages[pageIdx];
+      if (!page) return;
 
       const preset = api.getPreset();
       const defs = api.getLayerDefs();
       const asNewLayer = !!document.getElementById('lc-opt-new-layer')?.checked;
-      const touchedPageIndices = pairs.map(p => p.pageIdx);
 
-      // パターンA：新規レイヤーとして貼付
-      if (asNewLayer) {
-        const newId = api.uid('lyr');
-        const newLabel = `${layerClipboard.srcLabel}_貼付`;
-        const newDef = {
-          id: newId,
-          type: 'layer',
-          parentId: null,
-          label: newLabel,
-          accent: '#34d399',
-          visible: true,
-          opacity: 1.0,
-          blendMode: 'source-over',
-          clipping: false,
-          whiteBorder: false,
-          whiteBorderWidth: 6,
-          builtin: false
-        };
-        const pIdx = defs.findIndex(d => d.type === 'panels' || d.id === 'panels');
-        defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newDef);
-        st.project.pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
+      if (asNewLayer || layerClipboard.mode === 'layer') {
+        if (asNewLayer) {
+          const newId = api.uid('lyr');
+          const newLabel = `${layerClipboard.srcLabel}_貼付`;
+          const newDef = {
+            id: newId,
+            type: 'layer',
+            parentId: null,
+            label: newLabel,
+            accent: '#34d399',
+            visible: true,
+            opacity: 1.0,
+            blendMode: 'source-over',
+            clipping: false,
+            whiteBorder: false,
+            whiteBorderWidth: 6,
+            builtin: false
+          };
+          const pIdx = defs.findIndex(d => d.type === 'panels' || d.id === 'panels');
+          defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newDef);
+          st.project.pages.forEach(pg => api.ensurePageLayerCanvas(pg, newId, preset));
 
-        api.pushUndo(`レイヤー貼付 (${newLabel})`);
-        for (const pair of pairs) {
-          const pg = st.project.pages[pair.pageIdx];
-          if (!pg) continue;
-          const destCtx = api.ensurePageLayerCanvas(pg, newId, preset).getContext('2d');
-          for (const it of pair.items) {
+          api.pushUndo(`レイヤー貼付 (${newLabel})`);
+          const destCtx = api.ensurePageLayerCanvas(page, newId, preset).getContext('2d');
+          for (const it of layerClipboard.items) {
             destCtx.drawImage(it.canvas, 0, 0);
           }
+          st.activeLayer = newId;
+          api.renderLayersPanel();
+          api.scheduleSaveAndThumbs([pageIdx]);
+          api.requestRender();
+          api.showToast(`P${pageIdx + 1} に新規レイヤー「${newLabel}」として貼り付けました`, 2200);
+          return;
         }
-        st.activeLayer = newId;
-        api.renderLayersPanel();
-        api.scheduleSaveAndThumbs(touchedPageIndices);
-        api.requestRender();
-        api.showToast(`${targetLabel} に新規レイヤー「${newLabel}」として貼り付けました`, 2200);
-        return;
-      }
 
-      // パターンB：単一レイヤーの貼付
-      if (layerClipboard.mode === 'layer') {
+        // Paste onto currently selected drawable layer (fallback to original layer if panels/folder is selected)
         let targetDef = defs.find(d => d.id === st.activeLayer && isDrawableDef(d));
         if (!targetDef) {
           targetDef = defs.find(d => d.id === layerClipboard.srcLayerId && isDrawableDef(d))
@@ -19057,45 +18939,35 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         }
 
         api.pushUndo(`レイヤー貼付 (${targetDef.label})`);
-        for (const pair of pairs) {
-          const pg = st.project.pages[pair.pageIdx];
-          if (!pg) continue;
-          const destCtx = api.ensurePageLayerCanvas(pg, targetDef.id, preset).getContext('2d');
-          for (const it of pair.items) {
-            destCtx.drawImage(it.canvas, 0, 0);
-          }
-        }
+        const destCtx = api.ensurePageLayerCanvas(page, targetDef.id, preset).getContext('2d');
+        destCtx.drawImage(layerClipboard.items[0].canvas, 0, 0);
 
         api.renderLayersPanel();
-        api.scheduleSaveAndThumbs(touchedPageIndices);
+        api.scheduleSaveAndThumbs([pageIdx]);
         api.requestRender();
-        api.showToast(`${targetLabel}「${targetDef.label}」に貼り付けました（移動ツールで位置調整可）`, 2200);
+        api.showToast(`P${pageIdx + 1}「${targetDef.label}」に貼り付けました（移動ツールで位置調整可）`, 2200);
         return;
       }
 
-      // パターンC：フォルダの貼付（元の各レイヤーへ復元）
+      // Folder paste (restores each child onto its matching layer)
       api.pushUndo(`フォルダ貼付 (${layerClipboard.srcLabel})`);
-      const pastedLayerIds = new Set();
-      for (const pair of pairs) {
-        const pg = st.project.pages[pair.pageIdx];
-        if (!pg) continue;
-        for (const it of pair.items) {
-          const destDef = defs.find(d => d.id === it.layerId && isDrawableDef(d));
-          if (!destDef) continue;
-          destDef.visible = true;
-          if (destDef.parentId) {
-            const pFld = defs.find(d => d.id === destDef.parentId);
-            if (pFld) pFld.visible = true;
-          }
-          api.ensurePageLayerCanvas(pg, destDef.id, preset).getContext('2d').drawImage(it.canvas, 0, 0);
-          pastedLayerIds.add(destDef.id);
+      let pastedCount = 0;
+      for (const it of layerClipboard.items) {
+        const destDef = defs.find(d => d.id === it.layerId && isDrawableDef(d));
+        if (!destDef) continue;
+        destDef.visible = true;
+        if (destDef.parentId) {
+          const pFld = defs.find(d => d.id === destDef.parentId);
+          if (pFld) pFld.visible = true;
         }
+        api.ensurePageLayerCanvas(page, destDef.id, preset).getContext('2d').drawImage(it.canvas, 0, 0);
+        pastedCount++;
       }
 
       api.renderLayersPanel();
-      api.scheduleSaveAndThumbs(touchedPageIndices);
+      api.scheduleSaveAndThumbs([pageIdx]);
       api.requestRender();
-      api.showToast(`${targetLabel} にフォルダ内容（${pastedLayerIds.size}レイヤー）を貼り付けました`, 2200);
+      api.showToast(`P${pageIdx + 1} にフォルダ内容（${pastedCount}レイヤー）を貼り付けました`, 2200);
     }
 
     /* ----- 5. EVENT WIRING ----- */
@@ -19105,6 +18977,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     document.getElementById('lc-hdr-paste')?.addEventListener('click', pasteClipboardToCurrentPage);
     document.getElementById('lc-hdr-clear')?.addEventListener('click', clearLayerClipboard);
 
+    // Prioritize in-app layer clipboard on Ctrl+V (prevents black-box OS clipboard hijack)
     window.addEventListener('paste', (e) => {
       if (!layerClipboard) return;
       const aiModal = document.getElementById('modal-ai-chat-bridge');
@@ -19119,8 +18992,6 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     updateClipboardUI();
   })();
   </script>
-
-
 
 <!-- ==================== TABLET FULLSCREEN ADD-ON ==================== -->
   <script id="mbns-fullscreen-addon">
