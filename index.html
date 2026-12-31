@@ -1881,7 +1881,7 @@
         showHorizon: true
       },
       view: { x: 0, y: 0, scale: 0.45, rotation: 0, flipX: false },
-      prefs: { rotLock: false, penOnly: false, stabilizer: 3 },
+      prefs: { rotLock: false, penOnly: false, stabilizer: 0 },
       ui: {
         toolboxCols: 1,
         toolboxEditMode: false,
@@ -2512,6 +2512,7 @@
 
     function restoreSnapshot(snap) {
       if (!snap || !state.project) return;
+      clearStrokeRenderCache();
       for (const s of snap.snapSlots) {
         const pg = state.project.pages[s.pageIdx];
         if (!pg) continue;
@@ -2554,6 +2555,7 @@
 
     function pushUndo(label = '') {
       if (!state.project) return;
+      clearStrokeRenderCache();
       const layout = getActiveLayout();
       const defs = getDrawableLayerDefs();
       const snapSlots = layout.slots.map(slot => {
@@ -2725,7 +2727,22 @@
 
  
 
-   function buildStrokeRenderCache(targetLayerId) {
+   
+
+let _strokeBelowScratch = null;
+    let _strokeAboveScratch = null;
+    function getStrokeCacheCanvas(isBelow, w, h) {
+      let c = isBelow ? _strokeBelowScratch : _strokeAboveScratch;
+      if (!c) {
+        c = createLayerCanvas(w, h);
+        if (isBelow) _strokeBelowScratch = c; else _strokeAboveScratch = c;
+      } else if (c.width !== w || c.height !== h) {
+        c.width = w; c.height = h;
+      }
+      return c;
+    }
+
+    function buildStrokeRenderCache(targetLayerId) {
       if (!state.project || !targetLayerId) return null;
       const defsBottomUp = [...getLayerDefs()].reverse();
       const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
@@ -2739,6 +2756,17 @@
       const layout = getActiveLayout();
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
       const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
+
+      const cacheKey = [
+        targetLayerId, spreadW, spreadH, Math.round(state.view.scale * 20),
+        layout.slots.map(s => `${s.pageIdx}:${s.offsetX}:${(state.project.pages[s.pageIdx]?.panels || []).length}:${(state.project.pages[s.pageIdx]?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.text}`).join(',')}`).join('|'),
+        defsBottomUp.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join('|'),
+        state.layers.paper.visible?1:0, state.layers.panels.visible?1:0,
+        state.layers.bubbles.visible?1:0, state.layers.guides.visible?1:0,
+        JSON.stringify(state.guides || {})
+      ].join('##');
+
+      if (strokeRenderCache && strokeRenderCache.key === cacheKey) return strokeRenderCache;
 
       const drawCacheLayer = (tCtx, lyr) => {
         if (isPanelsDef(lyr)) {
@@ -2758,37 +2786,32 @@
         }
       };
 
-      const belowCanvas = createLayerCanvas(spreadW, spreadH);
+      const belowCanvas = getStrokeCacheCanvas(true, spreadW, spreadH);
       const bCtx = belowCanvas.getContext('2d');
+      bCtx.clearRect(0, 0, spreadW, spreadH);
       for (const slot of layout.slots) {
         bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
         bCtx.fillRect(slot.offsetX, 0, slot.w, slot.h);
       }
       const belowDefs = defsBottomUp.slice(0, idx);
-      if (belowDefs.length) {
-        compositeDrawingLayers(bCtx, belowDefs, spreadW, spreadH, drawCacheLayer);
-      }
+      if (belowDefs.length) compositeDrawingLayers(bCtx, belowDefs, spreadW, spreadH, drawCacheLayer);
 
-      const aboveCanvas = createLayerCanvas(spreadW, spreadH);
+      const aboveCanvas = getStrokeCacheCanvas(false, spreadW, spreadH);
       const aCtx = aboveCanvas.getContext('2d');
+      aCtx.clearRect(0, 0, spreadW, spreadH);
       const aboveDefs = defsBottomUp.slice(idx + 1);
-      if (aboveDefs.length) {
-        compositeDrawingLayers(aCtx, aboveDefs, spreadW, spreadH, drawCacheLayer);
-      }
+      if (aboveDefs.length) compositeDrawingLayers(aCtx, aboveDefs, spreadW, spreadH, drawCacheLayer);
       if (state.layers.bubbles.visible) {
         for (const slot of layout.slots) {
           const page = state.project.pages[slot.pageIdx];
-          aCtx.save();
-          aCtx.translate(slot.offsetX, 0);
+          aCtx.save(); aCtx.translate(slot.offsetX, 0);
           for (const b of (page.bubbles || [])) drawSpeechBubble(aCtx, b, state.selectedBubble === b);
           aCtx.restore();
         }
       }
       if (state.layers.guides.visible) {
         const isSpread = layout.slots.length === 2;
-        for (const slot of layout.slots) {
-          drawManuscriptGuides(aCtx, preset, slot.offsetX, { pageIdx: slot.pageIdx, isSpread });
-        }
+        for (const slot of layout.slots) drawManuscriptGuides(aCtx, preset, slot.offsetX, { pageIdx: slot.pageIdx, isSpread });
       }
       if (layout.slots.length === 2) {
         const foldX = preset.canvasW;
@@ -2800,10 +2823,17 @@
         aCtx.fillRect(foldX - 24, 0, 48, layout.totalH);
       }
 
-      return { layerId: targetLayerId, belowCanvas, aboveCanvas };
+      return { key: cacheKey, layerId: targetLayerId, belowCanvas, aboveCanvas };
     }
 
     function clearStrokeRenderCache() { strokeRenderCache = null; }
+
+
+
+
+
+
+
 
     function getActiveBrushDisplayDiameter() {
       const t = state.activeTool;
@@ -10363,10 +10393,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         if (activeStroke.isTone) commitToneStroke();
         if (activeStroke.isAlphaBuffered) commitAlphaBufferedStroke();
         if (activeStroke.isMaskedEraser) commitMaskedEraserStroke();
-        if (activeStroke.isFuchi) commitFuchiStroke();
+       
+
+ if (activeStroke.isFuchi) commitFuchiStroke();
         const touchedPages = Array.from(activeStroke.lazyUndo.slotMap.keys());
         finalizeLazyStrokeUndo(activeStroke.lazyUndo);
-        activeStroke = null; clearStrokeRenderCache();
+        activeStroke = null;
         scheduleSaveAndThumbs(touchedPages); requestRender();
       }
     }
