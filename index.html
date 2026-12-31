@@ -573,6 +573,13 @@
               </label>
             </div>
             <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#32323a]">
+              <span class="text-[10px] text-slate-400 shrink-0">見開き結合</span>
+              <div class="flex items-center gap-1 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46]">
+                <button type="button" data-spalign="trim" class="guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition" title="左右の仕上がり線同士を0mmで密着表示（クリスタ標準・見開き大ゴマ向け）">仕上がり密着(0mm)</button>
+                <button type="button" data-spalign="paper" class="guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition" title="単ページ原稿用紙の端同士をそのまま並べて表示">用紙並置</button>
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#32323a]">
               <span class="text-[10px] text-slate-400 shrink-0">断ち切り幅</span>
               <div class="flex items-center gap-1 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46]">
                 <button type="button" data-bleed="auto" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">標準</button>
@@ -1930,7 +1937,7 @@
       },
       guides: {
         tombo: true, bleed: true, trim: true, inner: true, safe: true,
-        bleedMm: 'auto', color: '#0ea5e9', opacity: 0.75
+        bleedMm: 'auto', color: '#0ea5e9', opacity: 0.75, spreadAlign: 'trim'
       },
       tools: {
         pen: {
@@ -2546,7 +2553,10 @@
       if (!state.project || !wPt) return getCurrentPage();
       const layout = getActiveLayout();
       if (!layout.slots || layout.slots.length <= 1) return getCurrentPage();
-      const hitSlot = layout.slots.find(s => wPt.x >= s.offsetX && wPt.x < s.offsetX + s.w);
+      const hitSlot = layout.slots.find(s => {
+        const cx = s.clipX ?? s.offsetX, cw = s.clipW ?? s.w;
+        return wPt.x >= cx && wPt.x < cx + cw;
+      });
       if (hitSlot && hitSlot.pageIdx !== state.currentPageIdx) {
         const prevPage = getCurrentPage();
         if (prevPage) prevPage.activeLayer = state.activeLayer;
@@ -2780,17 +2790,58 @@
     }
 
     /* =========================================================================
-       5. ACTIVE LAYOUT
+       5. ACTIVE LAYOUT (CLIP STUDIO PAINT-STYLE TRIM-ALIGNED 0mm SPREAD)
        ========================================================================= */
+    function getSpreadLayoutMetrics(preset = getPreset(), alignMode = null) {
+      const mode = alignMode || ((state.guides && state.guides.spreadAlign) === 'paper' ? 'paper' : 'trim');
+      const rects = getFrameRects(preset);
+      if (mode === 'trim') {
+        const tx0 = rects.trim.x;
+        const trimW = rects.trim.w;
+        const seamX = tx0 + trimW;
+        const rightOffsetX = trimW;
+        const totalW = preset.canvasW + trimW;
+        return {
+          mode: 'trim',
+          isTrimAligned: true,
+          seamX,
+          rightOffsetX,
+          totalW,
+          totalH: preset.canvasH,
+          leftClipX: 0,
+          leftClipW: seamX,
+          rightClipX: seamX,
+          rightClipW: totalW - seamX,
+          rects
+        };
+      }
+      return {
+        mode: 'paper',
+        isTrimAligned: false,
+        seamX: preset.canvasW,
+        rightOffsetX: preset.canvasW,
+        totalW: preset.canvasW * 2,
+        totalH: preset.canvasH,
+        leftClipX: 0,
+        leftClipW: preset.canvasW,
+        rightClipX: preset.canvasW,
+        rightClipW: preset.canvasW,
+        rects
+      };
+    }
+
     function getActiveLayout() {
       const preset = getPreset();
       const pages = state.project ? state.project.pages : [];
-      if (!pages.length) return { slots: [], totalW: preset.canvasW, totalH: preset.canvasH };
+      if (!pages.length) return { slots: [], totalW: preset.canvasW, totalH: preset.canvasH, seamX: 0, isTrimAligned: false };
 
       if (state.viewMode === 'single' || pages.length === 1 || state.currentPageIdx === 0) {
         return {
-          slots: [{ pageIdx: state.currentPageIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH }],
-          totalW: preset.canvasW, totalH: preset.canvasH
+          slots: [{
+            pageIdx: state.currentPageIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH,
+            clipX: 0, clipW: preset.canvasW, side: 'single'
+          }],
+          totalW: preset.canvasW, totalH: preset.canvasH, seamX: 0, isTrimAligned: false
         };
       }
 
@@ -2798,12 +2849,25 @@
       const leftIdx = rightIdx + 1;
       const slots = [];
       if (leftIdx < pages.length) {
-        slots.push({ pageIdx: leftIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH });
-        slots.push({ pageIdx: rightIdx, offsetX: preset.canvasW, w: preset.canvasW, h: preset.canvasH });
-        return { slots, totalW: preset.canvasW * 2, totalH: preset.canvasH };
+        const m = getSpreadLayoutMetrics(preset);
+        slots.push({
+          pageIdx: leftIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH,
+          clipX: m.leftClipX, clipW: m.leftClipW, side: 'left'
+        });
+        slots.push({
+          pageIdx: rightIdx, offsetX: m.rightOffsetX, w: preset.canvasW, h: preset.canvasH,
+          clipX: m.rightClipX, clipW: m.rightClipW, side: 'right'
+        });
+        return {
+          slots, totalW: m.totalW, totalH: m.totalH,
+          seamX: m.seamX, isTrimAligned: m.isTrimAligned
+        };
       }
-      slots.push({ pageIdx: rightIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH });
-      return { slots, totalW: preset.canvasW, totalH: preset.canvasH };
+      slots.push({
+        pageIdx: rightIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH,
+        clipX: 0, clipW: preset.canvasW, side: 'single'
+      });
+      return { slots, totalW: preset.canvasW, totalH: preset.canvasH, seamX: 0, isTrimAligned: false };
     }
 
     /* =========================================================================
@@ -3167,12 +3231,13 @@
         idxByPage.set(s.pageIdx, idx);
       }
 
-      const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
-      const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
+      const spreadW = Math.max(1, layout.totalW || Math.max(...layout.slots.map(s => (s.clipX ?? s.offsetX) + (s.clipW ?? s.w))));
+      const spreadH = Math.max(1, layout.totalH || Math.max(...layout.slots.map(s => s.h)));
 
       const cacheKey = [
         _strokeCacheEpoch,
         state.project.id || '',
+        layout.isTrimAligned ? 'TRIM0' : 'PAPER',
         isSpreadSpan ? 'SPREAD' : targetPageIdx,
         targetLayerId, spreadW, spreadH, Math.round(state.view.scale * 20),
         layout.slots.map(s => {
@@ -3198,9 +3263,10 @@
       for (const slot of layout.slots) {
         const pg = state.project.pages[slot.pageIdx];
         const pgDefsBottomUp = [...getPageLayerDefs(pg)].reverse();
+        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
 
         bCtx.save();
-        bCtx.beginPath(); bCtx.rect(slot.offsetX, 0, slot.w, slot.h); bCtx.clip();
+        bCtx.beginPath(); bCtx.rect(scx, 0, scw, slot.h); bCtx.clip();
         bCtx.translate(slot.offsetX, 0);
         bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
         bCtx.fillRect(0, 0, slot.w, slot.h);
@@ -3222,7 +3288,7 @@
           bCtx.restore();
 
           aCtx.save();
-          aCtx.beginPath(); aCtx.rect(slot.offsetX, 0, slot.w, slot.h); aCtx.clip();
+          aCtx.beginPath(); aCtx.rect(scx, 0, scw, slot.h); aCtx.clip();
           aCtx.translate(slot.offsetX, 0);
           const aboveDefs = pgDefsBottomUp.slice(splitIdx + 1);
           if (aboveDefs.length) compositeDrawingLayers(aCtx, aboveDefs, slot.w, slot.h, drawPageLayer);
@@ -3245,17 +3311,23 @@
       if (state.layers.guides.visible) {
         const isSpread = layout.slots.length === 2;
         for (const slot of layout.slots) {
-          drawManuscriptGuides(aCtx, preset, slot.offsetX, { pageIdx: slot.pageIdx, isSpread });
+          drawManuscriptGuides(aCtx, preset, slot.offsetX, {
+            pageIdx: slot.pageIdx,
+            isSpread,
+            spreadSide: slot.side,
+            trimAligned: !!layout.isTrimAligned
+          });
         }
       }
       if (layout.slots.length === 2) {
-        const foldX = preset.canvasW;
-        const grad = aCtx.createLinearGradient(foldX - 24, 0, foldX + 24, 0);
+        const foldX = layout.seamX || preset.canvasW;
+        const halfBand = layout.isTrimAligned ? 16 : 24;
+        const grad = aCtx.createLinearGradient(foldX - halfBand, 0, foldX + halfBand, 0);
         grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-        grad.addColorStop(0.5, 'rgba(15, 23, 42, 0.16)');
+        grad.addColorStop(0.5, layout.isTrimAligned ? 'rgba(15, 23, 42, 0.11)' : 'rgba(15, 23, 42, 0.16)');
         grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
         aCtx.fillStyle = grad;
-        aCtx.fillRect(foldX - 24, 0, 48, layout.totalH);
+        aCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
       }
 
       return { key: cacheKey, layerId: targetLayerId, pageIdx: targetPageIdx, isSpreadSpan: !!isSpreadSpan, belowCanvas, aboveCanvas };
@@ -3907,7 +3979,8 @@
     function sampleEyedropperAtWorld(dragState, wPt) {
       const layout = getActiveLayout();
       for (const slot of layout.slots) {
-        if (wPt.x < slot.offsetX || wPt.x >= slot.offsetX + slot.w || wPt.y < 0 || wPt.y >= slot.h) continue;
+        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+        if (wPt.x < scx || wPt.x >= scx + scw || wPt.y < 0 || wPt.y >= slot.h) continue;
         const imgData = getEyedropperSlotPixels(dragState, slot);
         if (!imgData) return null;
         const lx = Math.max(0, Math.min(imgData.width - 1, Math.floor(wPt.x - slot.offsetX)));
@@ -4033,6 +4106,9 @@
       const forExport = !!options.forExport;
       const pageIdx = options.pageIdx != null ? options.pageIdx : state.currentPageIdx;
       const bindingSide = getPageBindingSide(pageIdx);
+      const isTrimSpread = !!(options.isSpread && options.trimAligned && (options.spreadSide === 'left' || options.spreadSide === 'right'));
+      const isTrimLeft = isTrimSpread && options.spreadSide === 'left';
+      const isTrimRight = isTrimSpread && options.spreadSide === 'right';
 
       const tx0 = trim.x, ty0 = trim.y, tx1 = trim.x + trim.w, ty1 = trim.y + trim.h;
       const bx0 = bleedRect.x, by0 = bleedRect.y, bx1 = bleedRect.x + bleedRect.w, by1 = bleedRect.y + bleedRect.h;
@@ -4046,10 +4122,20 @@
 
       if (!forExport && (g.bleed || g.tombo)) {
         ctx.fillStyle = hexToRgba(baseHex, 0.045 * op);
-        ctx.fillRect(0, 0, preset.canvasW, by0);
-        ctx.fillRect(0, by1, preset.canvasW, Math.max(0, preset.canvasH - by1));
-        ctx.fillRect(0, by0, bx0, bleedRect.h);
-        ctx.fillRect(bx1, by0, Math.max(0, preset.canvasW - bx1), bleedRect.h);
+        if (isTrimLeft) {
+          ctx.fillRect(0, 0, tx1, by0);
+          ctx.fillRect(0, by1, tx1, Math.max(0, preset.canvasH - by1));
+          ctx.fillRect(0, by0, bx0, bleedRect.h);
+        } else if (isTrimRight) {
+          ctx.fillRect(tx0, 0, Math.max(0, preset.canvasW - tx0), by0);
+          ctx.fillRect(tx0, by1, Math.max(0, preset.canvasW - tx0), Math.max(0, preset.canvasH - by1));
+          ctx.fillRect(bx1, by0, Math.max(0, preset.canvasW - bx1), bleedRect.h);
+        } else {
+          ctx.fillRect(0, 0, preset.canvasW, by0);
+          ctx.fillRect(0, by1, preset.canvasW, Math.max(0, preset.canvasH - by1));
+          ctx.fillRect(0, by0, bx0, bleedRect.h);
+          ctx.fillRect(bx1, by0, Math.max(0, preset.canvasW - bx1), bleedRect.h);
+        }
       }
 
       if (g.safe) {
@@ -4095,7 +4181,17 @@
         ctx.strokeStyle = hexToRgba(baseHex, 0.65 * op);
         ctx.lineWidth = thinW;
         ctx.setLineDash([12 * zoomComp, 6 * zoomComp]);
-        ctx.strokeRect(bx0, by0, bleedRect.w, bleedRect.h);
+        if (isTrimLeft) {
+          ctx.beginPath();
+          ctx.moveTo(tx1, by0); ctx.lineTo(bx0, by0); ctx.lineTo(bx0, by1); ctx.lineTo(tx1, by1);
+          ctx.stroke();
+        } else if (isTrimRight) {
+          ctx.beginPath();
+          ctx.moveTo(tx0, by0); ctx.lineTo(bx1, by0); ctx.lineTo(bx1, by1); ctx.lineTo(tx0, by1);
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(bx0, by0, bleedRect.w, bleedRect.h);
+        }
         ctx.setLineDash([]);
         ctx.restore();
       }
@@ -4104,7 +4200,24 @@
         ctx.save();
         ctx.strokeStyle = hexToRgba(baseHex, 0.78 * op);
         ctx.lineWidth = thinW;
-        ctx.strokeRect(tx0, ty0, trim.w, trim.h);
+        if (isTrimLeft) {
+          ctx.beginPath();
+          ctx.moveTo(tx1, ty0); ctx.lineTo(tx0, ty0); ctx.lineTo(tx0, ty1); ctx.lineTo(tx1, ty1);
+          ctx.stroke();
+          // Single subtle center fold line at exact 0mm trim seam
+          ctx.strokeStyle = hexToRgba(baseHex, 0.55 * op);
+          ctx.setLineDash([8 * zoomComp, 6 * zoomComp]);
+          ctx.beginPath();
+          ctx.moveTo(tx1, by0); ctx.lineTo(tx1, by1);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (isTrimRight) {
+          ctx.beginPath();
+          ctx.moveTo(tx0, ty0); ctx.lineTo(tx1, ty0); ctx.lineTo(tx1, ty1); ctx.lineTo(tx0, ty1);
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(tx0, ty0, trim.w, trim.h);
+        }
         ctx.restore();
       }
 
@@ -4139,6 +4252,9 @@
         const marginX = Math.max(4, bx0), marginY = Math.max(4, by0);
         const armX = Math.max(10, Math.min(marginX - 4, Math.round(8.5 * pxPerMm)));
         const armY = Math.max(10, Math.min(marginY - 4, Math.round(8.5 * pxPerMm)));
+        const crossHalf = Math.max(12, Math.round(6.5 * pxPerMm));
+        const cArmX = Math.max(8, Math.min(marginX - 4, Math.round(7.5 * pxPerMm)));
+        const cArmY = Math.max(8, Math.min(marginY - 4, Math.round(7.5 * pxPerMm)));
 
         ctx.save();
         ctx.strokeStyle = hexToRgba(baseHex, 0.96 * op);
@@ -4147,37 +4263,59 @@
         ctx.lineJoin = 'miter';
         ctx.beginPath();
 
-        ctx.moveTo(tx0, by0 - armY); ctx.lineTo(tx0, by0); ctx.lineTo(bx0 - armX, by0);
-        ctx.moveTo(bx0, by0 - armY); ctx.lineTo(bx0, ty0); ctx.lineTo(bx0 - armX, ty0);
-        ctx.moveTo(tx1, by0 - armY); ctx.lineTo(tx1, by0); ctx.lineTo(bx1 + armX, by0);
-        ctx.moveTo(bx1, by0 - armY); ctx.lineTo(bx1, ty0); ctx.lineTo(bx1 + armX, ty0);
-        ctx.moveTo(tx0, by1 + armY); ctx.lineTo(tx0, by1); ctx.lineTo(bx0 - armX, by1);
-        ctx.moveTo(bx0, by1 + armY); ctx.lineTo(bx0, ty1); ctx.lineTo(bx0 - armX, ty1);
-        ctx.moveTo(tx1, by1 + armY); ctx.lineTo(tx1, by1); ctx.lineTo(bx1 + armX, by1);
-        ctx.moveTo(bx1, by1 + armY); ctx.lineTo(bx1, ty1); ctx.lineTo(bx1 + armX, ty1);
+        if (isTrimLeft) {
+          // Outer-left corners + outer-left center + spread top/bottom center seam tombo
+          ctx.moveTo(tx0, by0 - armY); ctx.lineTo(tx0, by0); ctx.lineTo(bx0 - armX, by0);
+          ctx.moveTo(bx0, by0 - armY); ctx.lineTo(bx0, ty0); ctx.lineTo(bx0 - armX, ty0);
+          ctx.moveTo(tx0, by1 + armY); ctx.lineTo(tx0, by1); ctx.lineTo(bx0 - armX, by1);
+          ctx.moveTo(bx0, by1 + armY); ctx.lineTo(bx0, ty1); ctx.lineTo(bx0 - armX, ty1);
+          ctx.moveTo(bx0 - cArmX, cy); ctx.lineTo(bx0, cy);
+          ctx.moveTo(bx0 - cArmX * 0.45, cy - crossHalf); ctx.lineTo(bx0 - cArmX * 0.45, cy + crossHalf);
+          // Spread center seam top & bottom tombo (like CLIP STUDIO PAINT)
+          ctx.moveTo(tx1, by0 - cArmY); ctx.lineTo(tx1, by0);
+          ctx.moveTo(tx1 - crossHalf, by0 - cArmY * 0.45); ctx.lineTo(tx1 + crossHalf, by0 - cArmY * 0.45);
+          ctx.moveTo(tx1, by1); ctx.lineTo(tx1, by1 + cArmY);
+          ctx.moveTo(tx1 - crossHalf, by1 + cArmY * 0.45); ctx.lineTo(tx1 + crossHalf, by1 + cArmY * 0.45);
+        } else if (isTrimRight) {
+          // Outer-right corners + outer-right center only (no center clutter)
+          ctx.moveTo(tx1, by0 - armY); ctx.lineTo(tx1, by0); ctx.lineTo(bx1 + armX, by0);
+          ctx.moveTo(bx1, by0 - armY); ctx.lineTo(bx1, ty0); ctx.lineTo(bx1 + armX, ty0);
+          ctx.moveTo(tx1, by1 + armY); ctx.lineTo(tx1, by1); ctx.lineTo(bx1 + armX, by1);
+          ctx.moveTo(bx1, by1 + armY); ctx.lineTo(bx1, ty1); ctx.lineTo(bx1 + armX, ty1);
+          ctx.moveTo(bx1, cy); ctx.lineTo(bx1 + cArmX, cy);
+          ctx.moveTo(bx1 + cArmX * 0.45, cy - crossHalf); ctx.lineTo(bx1 + cArmX * 0.45, cy + crossHalf);
+        } else {
+          ctx.moveTo(tx0, by0 - armY); ctx.lineTo(tx0, by0); ctx.lineTo(bx0 - armX, by0);
+          ctx.moveTo(bx0, by0 - armY); ctx.lineTo(bx0, ty0); ctx.lineTo(bx0 - armX, ty0);
+          ctx.moveTo(tx1, by0 - armY); ctx.lineTo(tx1, by0); ctx.lineTo(bx1 + armX, by0);
+          ctx.moveTo(bx1, by0 - armY); ctx.lineTo(bx1, ty0); ctx.lineTo(bx1 + armX, ty0);
+          ctx.moveTo(tx0, by1 + armY); ctx.lineTo(tx0, by1); ctx.lineTo(bx0 - armX, by1);
+          ctx.moveTo(bx0, by1 + armY); ctx.lineTo(bx0, ty1); ctx.lineTo(bx0 - armX, ty1);
+          ctx.moveTo(tx1, by1 + armY); ctx.lineTo(tx1, by1); ctx.lineTo(bx1 + armX, by1);
+          ctx.moveTo(bx1, by1 + armY); ctx.lineTo(bx1, ty1); ctx.lineTo(bx1 + armX, ty1);
 
-        const crossHalf = Math.max(12, Math.round(6.5 * pxPerMm));
-        const cArmX = Math.max(8, Math.min(marginX - 4, Math.round(7.5 * pxPerMm)));
-        const cArmY = Math.max(8, Math.min(marginY - 4, Math.round(7.5 * pxPerMm)));
-        ctx.moveTo(cx, by0 - cArmY); ctx.lineTo(cx, by0);
-        ctx.moveTo(cx - crossHalf, by0 - cArmY * 0.45); ctx.lineTo(cx + crossHalf, by0 - cArmY * 0.45);
-        ctx.moveTo(cx, by1); ctx.lineTo(cx, by1 + cArmY);
-        ctx.moveTo(cx - crossHalf, by1 + cArmY * 0.45); ctx.lineTo(cx + crossHalf, by1 + cArmY * 0.45);
-        ctx.moveTo(bx0 - cArmX, cy); ctx.lineTo(bx0, cy);
-        ctx.moveTo(bx0 - cArmX * 0.45, cy - crossHalf); ctx.lineTo(bx0 - cArmX * 0.45, cy + crossHalf);
-        ctx.moveTo(bx1, cy); ctx.lineTo(bx1 + cArmX, cy);
-        ctx.moveTo(bx1 + cArmX * 0.45, cy - crossHalf); ctx.lineTo(bx1 + cArmX * 0.45, cy + crossHalf);
+          ctx.moveTo(cx, by0 - cArmY); ctx.lineTo(cx, by0);
+          ctx.moveTo(cx - crossHalf, by0 - cArmY * 0.45); ctx.lineTo(cx + crossHalf, by0 - cArmY * 0.45);
+          ctx.moveTo(cx, by1); ctx.lineTo(cx, by1 + cArmY);
+          ctx.moveTo(cx - crossHalf, by1 + cArmY * 0.45); ctx.lineTo(cx + crossHalf, by1 + cArmY * 0.45);
+          ctx.moveTo(bx0 - cArmX, cy); ctx.lineTo(bx0, cy);
+          ctx.moveTo(bx0 - cArmX * 0.45, cy - crossHalf); ctx.lineTo(bx0 - cArmX * 0.45, cy + crossHalf);
+          ctx.moveTo(bx1, cy); ctx.lineTo(bx1 + cArmX, cy);
+          ctx.moveTo(bx1 + cArmX * 0.45, cy - crossHalf); ctx.lineTo(bx1 + cArmX * 0.45, cy + crossHalf);
+        }
         ctx.stroke();
 
-        const fontSize = Math.max(10, Math.round(2.1 * pxPerMm));
-        ctx.fillStyle = hexToRgba(baseHex, 0.72 * op);
-        ctx.font = `600 ${fontSize}px "Inter", "Noto Sans JP", sans-serif`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(
-          `${preset.name}  仕上${rects.trimMmW}×${rects.trimMmH}mm  断切+${bleedMm}mm  内枠${rects.innerMmW}×${rects.innerMmH}mm`,
-          tx0 + 6, Math.max(fontSize + 4, by0 - 5)
-        );
+        if (!isTrimRight) {
+          const fontSize = Math.max(10, Math.round(2.1 * pxPerMm));
+          ctx.fillStyle = hexToRgba(baseHex, 0.72 * op);
+          ctx.font = `600 ${fontSize}px "Inter", "Noto Sans JP", sans-serif`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          const specText = isTrimLeft
+            ? `${preset.name} 見開き密着0mm  仕上${rects.trimMmW * 2}×${rects.trimMmH}mm  断切+${bleedMm}mm  内枠${rects.innerMmW}×${rects.innerMmH}mm`
+            : `${preset.name}  仕上${rects.trimMmW}×${rects.trimMmH}mm  断切+${bleedMm}mm  内枠${rects.innerMmW}×${rects.innerMmH}mm`;
+          ctx.fillText(specText, tx0 + 6, Math.max(fontSize + 4, by0 - 5));
+        }
         ctx.restore();
       }
 
@@ -4561,8 +4699,8 @@
       const { cw, ch, changed: backingChanged } = syncStageBackingStore(false);
       const preset = getPreset();
       const layout = getActiveLayout();
-      const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
-      const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
+      const spreadW = Math.max(1, layout.totalW || Math.max(...layout.slots.map(s => (s.clipX ?? s.offsetX) + (s.clipW ?? s.w))));
+      const spreadH = Math.max(1, layout.totalH || Math.max(...layout.slots.map(s => s.h)));
 
       // Ultra-fast dirty-rectangle partial redraw during active freehand strokes (single page or spread-span pair)
       const strokeTargetSlots = activeStroke
@@ -4591,8 +4729,8 @@
         }
         activeStroke._dirty = null;
         const pad = Math.ceil(Math.max(12, 8 / Math.max(0.1, state.view.scale)) + (activeStroke.isFuchi ? (activeStroke.fuchiBorder || 4) + 6 : 0));
-        const boundMinX = activeStroke.isSpreadSpan ? 0 : strokeTargetSlots[0].offsetX;
-        const boundMaxX = activeStroke.isSpreadSpan ? spreadW : (strokeTargetSlots[0].offsetX + strokeTargetSlots[0].w);
+        const boundMinX = activeStroke.isSpreadSpan ? 0 : (strokeTargetSlots[0].clipX ?? strokeTargetSlots[0].offsetX);
+        const boundMaxX = activeStroke.isSpreadSpan ? spreadW : ((strokeTargetSlots[0].clipX ?? strokeTargetSlots[0].offsetX) + (strokeTargetSlots[0].clipW ?? strokeTargetSlots[0].w));
         const dx = Math.max(boundMinX, Math.floor(d.minX - pad));
         const dy = Math.max(0, Math.floor(d.minY - pad));
         const ex = Math.min(boundMaxX, Math.ceil(d.maxX + pad));
@@ -4615,8 +4753,9 @@
 
         stageCtx.drawImage(strokeRenderCache.belowCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
         for (const s of strokeTargetSlots) {
-          const sx0 = Math.max(dx, s.offsetX);
-          const sx1 = Math.min(ex, s.offsetX + s.w);
+          const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+          const sx0 = Math.max(dx, scx);
+          const sx1 = Math.min(ex, scx + scw);
           if (sx1 <= sx0) continue;
           const targetPage = state.project.pages[s.pageIdx];
           const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
@@ -4664,8 +4803,9 @@
           const targetPage = state.project.pages[s.pageIdx];
           const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
           if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
+            const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
             stageCtx.save();
-            stageCtx.beginPath(); stageCtx.rect(s.offsetX, 0, s.w, s.h); stageCtx.clip();
+            stageCtx.beginPath(); stageCtx.rect(scx, 0, scw, s.h); stageCtx.clip();
             stageCtx.translate(s.offsetX, 0);
             stageCtx.globalAlpha = activeDef.opacity;
             drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, s, targetPage, preset, null);
@@ -4690,9 +4830,10 @@
       for (const slot of layout.slots) {
         const page = state.project.pages[slot.pageIdx];
         const pageDefsBottomUp = [...getPageLayerDefs(page)].reverse();
+        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
         stageCtx.save();
         stageCtx.beginPath();
-        stageCtx.rect(slot.offsetX, 0, slot.w, slot.h);
+        stageCtx.rect(scx, 0, scw, slot.h);
         stageCtx.clip();
         stageCtx.translate(slot.offsetX, 0);
 
@@ -4807,16 +4948,24 @@
       }
       if (state.layers.guides.visible) {
         const isSpread = layout.slots.length === 2;
-        for (const slot of layout.slots) drawManuscriptGuides(stageCtx, preset, slot.offsetX, { pageIdx: slot.pageIdx, isSpread });
+        for (const slot of layout.slots) {
+          drawManuscriptGuides(stageCtx, preset, slot.offsetX, {
+            pageIdx: slot.pageIdx,
+            isSpread,
+            spreadSide: slot.side,
+            trimAligned: !!layout.isTrimAligned
+          });
+        }
       }
       if (layout.slots.length === 2) {
-        const foldX = preset.canvasW;
-        const grad = stageCtx.createLinearGradient(foldX - 24, 0, foldX + 24, 0);
+        const foldX = layout.seamX || preset.canvasW;
+        const halfBand = layout.isTrimAligned ? 16 : 24;
+        const grad = stageCtx.createLinearGradient(foldX - halfBand, 0, foldX + halfBand, 0);
         grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-        grad.addColorStop(0.5, 'rgba(15, 23, 42, 0.16)');
+        grad.addColorStop(0.5, layout.isTrimAligned ? 'rgba(15, 23, 42, 0.11)' : 'rgba(15, 23, 42, 0.16)');
         grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
         stageCtx.fillStyle = grad;
-        stageCtx.fillRect(foldX - 24, 0, 48, layout.totalH);
+        stageCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
       }
 
       drawSnapGuides(stageCtx, layout);
@@ -6442,7 +6591,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (!state.project) return null;
       const layout = getActiveLayout();
       for (const slot of layout.slots) {
-        if (wPt.x < slot.offsetX || wPt.x > slot.offsetX + slot.w) continue;
+        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+        if (wPt.x < scx || wPt.x > scx + scw) continue;
         const pg = state.project.pages[slot.pageIdx];
         if (!pg || !Array.isArray(pg.panels)) continue;
         const localPt = { x: wPt.x - slot.offsetX, y: wPt.y };
@@ -6957,7 +7107,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const maxX = Math.max(0, Math.min(layout.totalW, Math.max(x1, x2)));
       const minY = Math.max(0, Math.min(layout.totalH, Math.min(y1, y2)));
       const maxY = Math.max(0, Math.min(layout.totalH, Math.max(y1, y2)));
-      const isSpreadSpan = layout.slots.length === 2 && minX < preset.canvasW - 8 && maxX > preset.canvasW + 8;
+      const seamX = layout.seamX || preset.canvasW;
+      const isSpreadSpan = layout.slots.length === 2 && minX < seamX - 8 && maxX > seamX + 8;
       return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, isSpreadSpan, snapGuides };
     }
 
@@ -7095,7 +7246,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       const cx = (rect.minX + rect.maxX) * 0.5;
-      const targetSlot = layout.slots.find(s => cx >= s.offsetX && cx <= s.offsetX + s.w) || layout.slots[0];
+      const targetSlot = layout.slots.find(s => {
+        const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+        return cx >= scx && cx <= scx + scw;
+      }) || layout.slots[0];
       if (!targetSlot) return;
       const page = state.project.pages[targetSlot.pageIdx];
       if (!page) return;
@@ -7638,7 +7792,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const sCtx = sp.getContext('2d');
         const slots = getTargetSlotsForLayer(lyrId, layout, state.currentPageIdx);
         for (const slot of slots) {
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+          sCtx.save();
+          sCtx.beginPath(); sCtx.rect(scx, 0, scw, slot.h); sCtx.clip();
           sCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset), slot.offsetX, 0);
+          sCtx.restore();
         }
         origSpreads[lyrId] = sp;
         unionBox = mergeBBoxes(unionBox, computeCanvasAlphaBBox(sp));
@@ -7942,7 +8100,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const snip = createLayerCanvas(bbox.w, bbox.h);
         snip.getContext('2d').drawImage(origSpreads[lyrId], -bbox.minX, -bbox.minY);
         layerSnips[lyrId] = snip;
-        for (const slot of layout.slots) {
+        for (const slot of getTargetSlotsForLayer(lyrId, layout, state.currentPageIdx)) {
           const dest = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset);
           dest.getContext('2d').clearRect(0, 0, dest.width, dest.height);
         }
@@ -7981,13 +8139,17 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const refCanvas = createLayerCanvas(w, h), refCtx = refCanvas.getContext('2d', { willReadFrequently: true });
       if (cfg.reference === 'layer') {
         for (const slot of getTargetSlotsForLayer(targetLayerId, layout)) {
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+          refCtx.save(); refCtx.beginPath(); refCtx.rect(scx, 0, scw, slot.h); refCtx.clip();
           refCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], targetLayerId, preset), slot.offsetX, 0);
+          refCtx.restore();
         }
       } else {
         refCtx.fillStyle = '#ffffff'; refCtx.fillRect(0, 0, w, h);
         for (const slot of layout.slots) {
           const pg = state.project.pages[slot.pageIdx];
-          refCtx.save(); refCtx.beginPath(); refCtx.rect(slot.offsetX, 0, slot.w, slot.h); refCtx.clip(); refCtx.translate(slot.offsetX, 0);
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+          refCtx.save(); refCtx.beginPath(); refCtx.rect(scx, 0, scw, slot.h); refCtx.clip(); refCtx.translate(slot.offsetX, 0);
           compositeDrawingLayers(refCtx, [...getPageLayerDefs(pg)].reverse(), slot.w, slot.h, (tCtx, lyr) => {
             if (isPanelsDef(lyr)) { drawPanelBorders(tCtx, pg, 0); return; }
             const src = ensurePageLayerCanvas(pg, lyr.id, preset);
@@ -8626,14 +8788,18 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         if (!refIds.length) return null;
         for (const lyrId of refIds) {
           for (const slot of getTargetSlotsForLayer(lyrId, layout)) {
+            const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+            refCtx.save(); refCtx.beginPath(); refCtx.rect(scx, 0, scw, slot.h); refCtx.clip();
             refCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId, preset), slot.offsetX, 0);
+            refCtx.restore();
           }
         }
       } else {
         refCtx.fillStyle = '#ffffff'; refCtx.fillRect(0, 0, w, h);
         for (const slot of layout.slots) {
           const pg = state.project.pages[slot.pageIdx];
-          refCtx.save(); refCtx.beginPath(); refCtx.rect(slot.offsetX, 0, slot.w, slot.h); refCtx.clip(); refCtx.translate(slot.offsetX, 0);
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+          refCtx.save(); refCtx.beginPath(); refCtx.rect(scx, 0, scw, slot.h); refCtx.clip(); refCtx.translate(slot.offsetX, 0);
           compositeDrawingLayers(refCtx, [...getPageLayerDefs(pg)].reverse(), slot.w, slot.h, (tCtx, lyr) => {
             if (isPanelsDef(lyr)) { drawPanelBorders(tCtx, pg, 0); return; }
             const src = ensurePageLayerCanvas(pg, lyr.id, preset);
@@ -8833,9 +8999,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const layerSnips = {};
       for (const lyrId of targetIds) {
         const snip = createLayerCanvas(bw, bh), sCtx = snip.getContext('2d');
-        for (const slot of layout.slots) {
+        for (const slot of getTargetSlotsForLayer(lyrId, layout)) {
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
           const src = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId);
+          sCtx.save(); sCtx.beginPath(); sCtx.rect(scx - minX, -minY, scw, slot.h); sCtx.clip();
           sCtx.drawImage(src, slot.offsetX - minX, -minY);
+          sCtx.restore();
           const dCtx = src.getContext('2d');
           dCtx.save(); dCtx.globalCompositeOperation = 'destination-out'; dCtx.drawImage(sel.maskCanvas, -slot.offsetX, 0); dCtx.restore();
         }
@@ -9072,8 +9241,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const slot = layout.slots.find(s => s.pageIdx === state.currentPageIdx) || layout.slots[0];
       if (!slot) return;
       const mask = new Uint8Array(layout.totalW * layout.totalH);
-      const x0 = Math.max(0, Math.floor(slot.offsetX));
-      const x1 = Math.min(layout.totalW, Math.ceil(slot.offsetX + slot.w));
+      const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+      const x0 = Math.max(0, Math.floor(scx));
+      const x1 = Math.min(layout.totalW, Math.ceil(scx + scw));
       const y1 = Math.min(layout.totalH, Math.ceil(slot.h));
       for (let y = 0; y < y1; y++) {
         mask.fill(1, y * layout.totalW + x0, y * layout.totalW + x1);
@@ -9156,9 +9326,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const layerSnips = {};
       for (const lyrId of targetIds) {
         const snip = createLayerCanvas(bw, bh), sCtx = snip.getContext('2d');
-        for (const slot of layout.slots) {
+        for (const slot of getTargetSlotsForLayer(lyrId, layout)) {
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
           const src = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId);
+          sCtx.save(); sCtx.beginPath(); sCtx.rect(scx - minX, -minY, scw, slot.h); sCtx.clip();
           sCtx.drawImage(src, slot.offsetX - minX, -minY);
+          sCtx.restore();
         }
         sCtx.save(); sCtx.globalCompositeOperation = 'destination-in'; sCtx.drawImage(sel.maskCanvas, -minX, -minY); sCtx.restore();
         layerSnips[lyrId] = snip;
@@ -9187,8 +9360,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const layerSnips = {};
       for (const lyrId of targetIds) {
         const snip = createLayerCanvas(bw, bh), sCtx = snip.getContext('2d');
-        for (const slot of layout.slots) {
+        for (const slot of getTargetSlotsForLayer(lyrId, layout)) {
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+          sCtx.save(); sCtx.beginPath(); sCtx.rect(scx - minX, -minY, scw, slot.h); sCtx.clip();
           sCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId), slot.offsetX - minX, -minY);
+          sCtx.restore();
         }
         sCtx.save(); sCtx.globalCompositeOperation = 'destination-in'; sCtx.drawImage(sel.maskCanvas, -minX, -minY); sCtx.restore();
         layerSnips[lyrId] = snip;
@@ -10118,8 +10294,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const snip = createLayerCanvas(w, h), sCtx = snip.getContext('2d');
         sCtx.save(); sCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? sCtx.moveTo(p.x - minX, p.y - minY) : sCtx.lineTo(p.x - minX, p.y - minY)); sCtx.closePath(); sCtx.clip();
         for (const slot of getTargetSlotsForLayer(lyrId, layout)) {
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
           const src = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyrId);
+          sCtx.save(); sCtx.beginPath(); sCtx.rect(scx - minX, -minY, scw, slot.h); sCtx.clip();
           sCtx.drawImage(src, slot.offsetX - minX, -minY);
+          sCtx.restore();
           const dCtx = src.getContext('2d');
           dCtx.save(); dCtx.globalCompositeOperation = 'destination-out';
           dCtx.beginPath(); points.forEach((p, idx) => idx === 0 ? dCtx.moveTo(p.x - slot.offsetX, p.y) : dCtx.lineTo(p.x - slot.offsetX, p.y)); dCtx.closePath(); dCtx.fill(); dCtx.restore();
@@ -10523,7 +10702,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             }
           }
         }
-        const targetSlot = layout.slots.find(s => wPt.x >= s.offsetX && wPt.x <= s.offsetX + s.w) || layout.slots[0];
+        const targetSlot = layout.slots.find(s => {
+          const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+          return wPt.x >= scx && wPt.x <= scx + scw;
+        }) || layout.slots[0];
         if (!targetSlot) return;
         const targetPage = state.project.pages[targetSlot.pageIdx];
         pushUndo('フキダシ追加');
@@ -11569,7 +11751,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         penOnlyBtn.classList.toggle('text-slate-400', !state.prefs.penOnly);
       }
       const layout = getActiveLayout();
-      if (layout.slots.length === 2) $('#hud-page-badge').textContent = `P${layout.slots[1].pageIdx + 1} - P${layout.slots[0].pageIdx + 1}（見開き・選択: P${state.currentPageIdx + 1}）`;
+      if (layout.slots.length === 2) $('#hud-page-badge').textContent = `P${layout.slots[1].pageIdx + 1} - P${layout.slots[0].pageIdx + 1}（見開き・${layout.isTrimAligned ? '密着0mm' : '用紙並置'}・選択: P${state.currentPageIdx + 1}）`;
       else if (layout.slots.length === 1) {
         const pNum = layout.slots[0].pageIdx + 1;
         $('#hud-page-badge').textContent = pNum === 1 ? 'P1（単ページ）' : `P${pNum}`;
@@ -14014,12 +14196,14 @@ stageCanvas.addEventListener('pointerleave', () => {
       const leftIdx = isSpread ? slots[0].pageIdx : -1;
       const rightIdx = isSpread ? slots[1].pageIdx : -1;
 
+      const isTrimAlign = !!layout.isTrimAligned;
       const spreadSwitchHtml = (isSpread && leftIdx >= 0 && rightIdx >= 0) ? `
-        <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-[#2c2c36]">
-          <span class="text-[9px] text-slate-400 shrink-0">見開きの編集対象:</span>
+        <div class="flex items-center justify-between gap-1 pt-1 border-t border-[#2c2c36]">
+          <span class="text-[9px] text-slate-400 shrink-0">見開き対象:</span>
           <div class="flex items-center gap-1 flex-1 justify-end">
-            <button type="button" data-sp-pg="${leftIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${curIdx === leftIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${leftIdx + 1}（左）</button>
-            <button type="button" data-sp-pg="${rightIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${curIdx === rightIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${rightIdx + 1}（右）</button>
+            <button type="button" data-sp-pg="${leftIdx}" class="lsc-pg-btn px-1.5 py-0.5 rounded-md border text-[10px] font-semibold transition ${curIdx === leftIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${leftIdx + 1}(左)</button>
+            <button type="button" data-sp-pg="${rightIdx}" class="lsc-pg-btn px-1.5 py-0.5 rounded-md border text-[10px] font-semibold transition ${curIdx === rightIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${rightIdx + 1}(右)</button>
+            <button type="button" id="lsc-toggle-spalign" class="px-1.5 py-0.5 rounded-md border text-[9px] font-semibold transition shrink-0 ${isTrimAlign ? 'bg-cyan-600/25 border-cyan-400/50 text-cyan-200 hover:bg-cyan-600/40' : 'bg-[#24242d] border-[#3f3f46] text-slate-300 hover:bg-[#32323f]'}" title="クリックで「仕上がり密着(0mm)」と「用紙並置」を切替">${isTrimAlign ? '密着0mm' : '用紙並置'}</button>
           </div>
         </div>
         <div class="flex items-center gap-1 pt-1 border-t border-[#2c2c36]">
@@ -14043,6 +14227,8 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (addSpBtn) addSpBtn.onclick = () => addSpreadSpanLayer({ abovePanels: false });
       const addSpOverBtn = bar.querySelector('#lsc-add-spread-over');
       if (addSpOverBtn) addSpOverBtn.onclick = () => addSpreadSpanLayer({ abovePanels: true });
+      const spAlignBtn = bar.querySelector('#lsc-toggle-spalign');
+      if (spAlignBtn) spAlignBtn.onclick = () => window._setSpreadAlignMode && window._setSpreadAlignMode(state.guides.spreadAlign === 'paper' ? 'trim' : 'paper');
     }
 
     function renderLayersPanel() {
@@ -16426,6 +16612,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const repairedOwners = assignMissingLayerOwners(proj);
       syncCurrentPageActiveLayer(proj.pages[0]?.activeLayer || 'pen');
       if (proj.guideSettings) Object.assign(state.guides, proj.guideSettings);
+      if (state.guides.spreadAlign !== 'paper') state.guides.spreadAlign = 'trim';
       state.selectedBubble = null;
       clearSelectedPanel();
       if (state.batchGroupMode) setBatchGroupMode(false);
@@ -16821,23 +17008,175 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       return new Blob(chunks, { type: 'application/octet-stream' });
     }
 
+    function getSpreadExportSlots(leftIdx, rightIdx, preset = getPreset()) {
+      const m = getSpreadLayoutMetrics(preset);
+      return [
+        { pageIdx: leftIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH, clipX: m.leftClipX, clipW: m.leftClipW, side: 'left' },
+        { pageIdx: rightIdx, offsetX: m.rightOffsetX, w: preset.canvasW, h: preset.canvasH, clipX: m.rightClipX, clipW: m.rightClipW, side: 'right' }
+      ];
+    }
+
     function getSpreadSlotsForPageIdx(pageIdx) {
       if (!state.project) return [];
       const pages = state.project.pages;
       const preset = getPreset();
       if (!pages.length || pageIdx < 0 || pageIdx >= pages.length) return [];
       if (pages.length === 1 || pageIdx === 0) {
-        return [{ pageIdx, offsetX: 0 }];
+        return [{ pageIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH, clipX: 0, clipW: preset.canvasW, side: 'single' }];
       }
       const rightIdx = Math.floor((pageIdx - 1) / 2) * 2 + 1;
       const leftIdx = rightIdx + 1;
       if (leftIdx < pages.length) {
-        return [
-          { pageIdx: leftIdx, offsetX: 0 },
-          { pageIdx: rightIdx, offsetX: preset.canvasW }
-        ];
+        return getSpreadExportSlots(leftIdx, rightIdx, preset);
       }
-      return [{ pageIdx: rightIdx, offsetX: 0 }];
+      return [{ pageIdx: rightIdx, offsetX: 0, w: preset.canvasW, h: preset.canvasH, clipX: 0, clipW: preset.canvasW, side: 'single' }];
+    }
+
+    function getSinglePageNodoBleedInfo(pageIdx, preset = getPreset()) {
+      if (!state.project || (state.guides && state.guides.spreadAlign) === 'paper') return null;
+      const pair = getSpreadPairIndicesForPage(pageIdx, state.project);
+      if (!pair) return null;
+      const isLeft = pageIdx === pair.leftIdx;
+      const partnerIdx = isLeft ? pair.rightIdx : pair.leftIdx;
+      const partnerPage = state.project.pages[partnerIdx];
+      if (!partnerPage) return null;
+      const rects = getFrameRects(preset);
+      const tx0 = rects.trim.x, tx1 = rects.trim.x + rects.trim.w;
+      const bx0 = rects.bleedRect.x, bx1 = rects.bleedRect.x + rects.bleedRect.w;
+      const bleedW = isLeft ? Math.max(0, bx1 - tx1) : Math.max(0, tx0 - bx0);
+      if (bleedW <= 0) return null;
+      return {
+        isLeft,
+        partnerIdx,
+        partnerPage,
+        srcX: isLeft ? tx0 : (tx1 - bleedW),
+        dstX: isLeft ? tx1 : bx0,
+        bleedW,
+        h: preset.canvasH
+      };
+    }
+
+    function canvasRegionHasAlpha(canvas, sx, sy, sw, sh) {
+      if (!canvas || sw <= 0 || sh <= 0) return false;
+      const rx = Math.max(0, Math.floor(sx)), ry = Math.max(0, Math.floor(sy));
+      const rw = Math.min(canvas.width - rx, Math.ceil(sw)), rh = Math.min(canvas.height - ry, Math.ceil(sh));
+      if (rw <= 0 || rh <= 0) return false;
+      const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(rx, ry, rw, rh).data;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 0) return true;
+      }
+      return false;
+    }
+
+    /**
+     * For single-page exports (PNG/PDF), automatically fills the nodo (binding-side) bleed strip
+     * from the opposite spread page when the opposite page has drawn content at the center seam.
+     */
+    function applyNodoBleedToSinglePageComposite(ctx, pageIdx, preset = getPreset(), renderOpts = null) {
+      const info = getSinglePageNodoBleedInfo(pageIdx, preset);
+      if (!info) return false;
+      const partner = info.partnerPage;
+      const pDefs = getPageLayerDefs(partner);
+
+      // Render partner page's inner strip (transparent background) to detect if anything crosses/touches the seam
+      const stripC = createLayerCanvas(info.bleedW, info.h);
+      const sCtx = stripC.getContext('2d');
+      const filteredDefs = [...pDefs].reverse().filter(l => {
+        if (renderOpts && !renderOpts.includeDraft && l.id === 'draft') return false;
+        if (renderOpts && !renderOpts.includeOverlay && isPanelsDef(l)) return false;
+        return true;
+      });
+      sCtx.save();
+      sCtx.translate(-info.srcX, 0);
+      compositeDrawingLayers(sCtx, filteredDefs, preset.canvasW, preset.canvasH, (tCtx, lyr) => {
+        if (isPanelsDef(lyr)) {
+          drawPanelBorders(tCtx, partner, 0);
+          return;
+        }
+        const src = ensurePageLayerCanvas(partner, lyr.id, preset);
+        if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, 0, lyr.whiteBorderWidth || 6);
+        else tCtx.drawImage(src, 0, 0);
+      });
+      if ((!renderOpts || renderOpts.includeOverlay) && state.layers.bubbles.visible) {
+        for (const b of (partner.bubbles || [])) drawSpeechBubble(sCtx, b, false);
+      }
+      sCtx.restore();
+
+      if (!canvasRegionHasAlpha(stripC, 0, 0, info.bleedW, info.h)) return false;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(info.dstX, 0, info.bleedW, info.h);
+      ctx.clip();
+      ctx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
+      ctx.fillRect(info.dstX, 0, info.bleedW, info.h);
+      ctx.drawImage(stripC, info.dstX, 0);
+      ctx.restore();
+      return true;
+    }
+
+    function renderSinglePageForExport(ctx, pageIdx, preset = getPreset(), { showGuides = false } = {}) {
+      const page = state.project.pages[pageIdx];
+      if (!page) return;
+      renderSinglePageToContext(ctx, page, preset, 0, false);
+      applyNodoBleedToSinglePageComposite(ctx, pageIdx, preset, null);
+      if (showGuides) {
+        drawManuscriptGuides(ctx, preset, 0, { pageIdx, forExport: true });
+      }
+    }
+
+    function renderSpreadPairToContext(ctx, leftIdx, rightIdx, preset = getPreset(), showGuides = false) {
+      const m = getSpreadLayoutMetrics(preset);
+      const slots = getSpreadExportSlots(leftIdx, rightIdx, preset);
+      for (const s of slots) {
+        const pg = state.project.pages[s.pageIdx];
+        if (!pg) continue;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(s.clipX, 0, s.clipW, preset.canvasH);
+        ctx.clip();
+        renderSinglePageToContext(ctx, pg, preset, s.offsetX, false);
+        ctx.restore();
+      }
+      if (showGuides) {
+        for (const s of slots) {
+          drawManuscriptGuides(ctx, preset, s.offsetX, {
+            pageIdx: s.pageIdx,
+            isSpread: true,
+            spreadSide: s.side,
+            trimAligned: m.isTrimAligned,
+            forExport: true
+          });
+        }
+      }
+    }
+
+    function buildSinglePageLayerWithNodoBleed(pg, pageIdx, lyr, preset = getPreset()) {
+      const baseSrc = ensurePageLayerCanvas(pg, lyr.id, preset);
+      const info = getSinglePageNodoBleedInfo(pageIdx, preset);
+      let partnerSrc = null;
+      if (info && (lyr.spreadSpan || lyr.builtin)) {
+        const pDef = getPageLayerDefs(info.partnerPage).find(d => d.id === lyr.id && isDrawableLayerDef(d));
+        if (pDef && isLayerEffectivelyVisible(pDef.id, state.project, info.partnerPage)) {
+          const cand = ensurePageLayerCanvas(info.partnerPage, lyr.id, preset);
+          if (canvasRegionHasAlpha(cand, info.srcX, 0, info.bleedW, info.h)) {
+            partnerSrc = cand;
+          }
+        }
+      }
+      if (!partnerSrc && !lyr.whiteBorder) return baseSrc;
+
+      const merged = createLayerCanvas(preset.canvasW, preset.canvasH);
+      const mCtx = merged.getContext('2d');
+      mCtx.drawImage(baseSrc, 0, 0);
+      if (partnerSrc) {
+        mCtx.clearRect(info.dstX, 0, info.bleedW, info.h);
+        mCtx.drawImage(partnerSrc, info.srcX, 0, info.bleedW, info.h, info.dstX, 0, info.bleedW, info.h);
+      }
+      if (!lyr.whiteBorder) return merged;
+      const haloOut = createLayerCanvas(preset.canvasW, preset.canvasH);
+      drawCanvasWithWhiteBorder(haloOut.getContext('2d'), merged, 0, lyr.whiteBorderWidth || 6);
+      return haloOut;
     }
 
     function buildSpreadPsdBlob(slots, { withGuides = true } = {}) {
@@ -16846,9 +17185,23 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const validSlots = slots.filter(s => state.project.pages[s.pageIdx]);
       if (!validSlots.length) return null;
 
-      const totalW = Math.max(preset.canvasW, ...validSlots.map(s => (s.offsetX || 0) + preset.canvasW));
-      const totalH = preset.canvasH;
       const isSpread = validSlots.length >= 2;
+      const m = getSpreadLayoutMetrics(preset);
+      const normSlots = isSpread
+        ? validSlots.map((s, idx) => ({
+            pageIdx: s.pageIdx,
+            offsetX: s.offsetX ?? (idx === 0 ? 0 : m.rightOffsetX),
+            clipX: s.clipX ?? (idx === 0 ? m.leftClipX : m.rightClipX),
+            clipW: s.clipW ?? (idx === 0 ? m.leftClipW : m.rightClipW),
+            side: s.side || (idx === 0 ? 'left' : 'right')
+          }))
+        : [{ pageIdx: validSlots[0].pageIdx, offsetX: 0, clipX: 0, clipW: preset.canvasW, side: 'single' }];
+
+      const totalW = isSpread
+        ? Math.max(preset.canvasW, ...normSlots.map(s => s.clipX + s.clipW))
+        : preset.canvasW;
+      const totalH = preset.canvasH;
+      const isTrimAlignedSpread = isSpread && normSlots[1].offsetX < preset.canvasW;
 
       const paperC = createLayerCanvas(totalW, totalH);
       const paperCtx = paperC.getContext('2d');
@@ -16860,10 +17213,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const dialogueTextC = createLayerCanvas(totalW, totalH);
       const dialogueTextCtx = dialogueTextC.getContext('2d');
       if (state.layers.bubbles.visible) {
-        for (const s of validSlots) {
+        for (const s of normSlots) {
           const page = state.project.pages[s.pageIdx];
-          bubblesFrameCtx.save(); bubblesFrameCtx.translate(s.offsetX || 0, 0);
-          dialogueTextCtx.save(); dialogueTextCtx.translate(s.offsetX || 0, 0);
+          bubblesFrameCtx.save();
+          if (isSpread) { bubblesFrameCtx.beginPath(); bubblesFrameCtx.rect(s.clipX, 0, s.clipW, totalH); bubblesFrameCtx.clip(); }
+          bubblesFrameCtx.translate(s.offsetX, 0);
+          dialogueTextCtx.save();
+          if (isSpread) { dialogueTextCtx.beginPath(); dialogueTextCtx.rect(s.clipX, 0, s.clipW, totalH); dialogueTextCtx.clip(); }
+          dialogueTextCtx.translate(s.offsetX, 0);
           for (const b of (page.bubbles || [])) {
             drawSpeechBubble(bubblesFrameCtx, b, false, 'frame');
             drawSpeechBubble(dialogueTextCtx, b, false, 'text');
@@ -16876,7 +17233,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const psdStack = [];
       let customIdx = 0;
       if (!isSpread) {
-        const pg = state.project.pages[validSlots[0].pageIdx];
+        const pgIdx = normSlots[0].pageIdx;
+        const pg = state.project.pages[pgIdx];
         const orderedBottomUp = [...getPageLayerDefs(pg)].reverse().filter(l => !isFolderDef(l));
         for (const lyr of orderedBottomUp) {
           if (isPanelsDef(lyr)) {
@@ -16890,13 +17248,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             });
           } else {
             customIdx++;
-            let outCanvas;
-            if (!lyr.whiteBorder) {
-              outCanvas = ensurePageLayerCanvas(pg, lyr.id, preset);
-            } else {
-              outCanvas = createLayerCanvas(totalW, totalH);
-              drawCanvasWithWhiteBorder(outCanvas.getContext('2d'), ensurePageLayerCanvas(pg, lyr.id, preset), 0, lyr.whiteBorderWidth || 6);
-            }
+            const outCanvas = buildSinglePageLayerWithNodoBleed(pg, pgIdx, lyr, preset);
             psdStack.push({
               name: lyr.id === 'pen' ? 'Pen_Ink' : lyr.id === 'draft' ? 'Draft_Blue' : lyr.id === 'tone' ? 'Tone' : `Layer_${customIdx}`,
               canvas: outCanvas,
@@ -16906,15 +17258,47 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           }
         }
       } else {
-        for (const s of validSlots) {
+        const exportedSpreadIds = new Set();
+        for (const s of normSlots) {
           const pg = state.project.pages[s.pageIdx];
           const pPrefix = `P${s.pageIdx + 1}_`;
           const orderedBottomUp = [...getPageLayerDefs(pg)].reverse().filter(l => !isFolderDef(l));
           for (const lyr of orderedBottomUp) {
+            if (isSpreadSpanLayerDef(lyr)) {
+              if (exportedSpreadIds.has(lyr.id)) continue;
+              const otherSlot = normSlots.find(o => o.pageIdx !== s.pageIdx);
+              const otherPg = otherSlot ? state.project.pages[otherSlot.pageIdx] : null;
+              if (otherPg && pageHasDrawableLayer(otherPg, lyr.id)) {
+                exportedSpreadIds.add(lyr.id);
+                customIdx++;
+                const outCanvas = createLayerCanvas(totalW, totalH);
+                const oCtx = outCanvas.getContext('2d');
+                for (const spSlot of normSlots) {
+                  const spPg = state.project.pages[spSlot.pageIdx];
+                  const src = ensurePageLayerCanvas(spPg, lyr.id, preset);
+                  oCtx.save();
+                  oCtx.beginPath(); oCtx.rect(spSlot.clipX, 0, spSlot.clipW, totalH); oCtx.clip();
+                  if (lyr.whiteBorder) drawCanvasWithWhiteBorder(oCtx, src, spSlot.offsetX, lyr.whiteBorderWidth || 6);
+                  else oCtx.drawImage(src, spSlot.offsetX, 0);
+                  oCtx.restore();
+                }
+                psdStack.push({
+                  name: `Spread_Layer_${customIdx}`,
+                  canvas: outCanvas,
+                  opacity: Math.round(getLayerEffectiveOpacity(lyr, state.project, pg) * 255),
+                  visible: isLayerEffectivelyVisible(lyr.id, state.project, pg)
+                });
+                continue;
+              }
+            }
+
             const outCanvas = createLayerCanvas(totalW, totalH);
             const oCtx = outCanvas.getContext('2d');
+            oCtx.save();
+            oCtx.beginPath(); oCtx.rect(s.clipX, 0, s.clipW, totalH); oCtx.clip();
             if (isPanelsDef(lyr)) {
-              drawPanelBorders(oCtx, pg, s.offsetX || 0);
+              drawPanelBorders(oCtx, pg, s.offsetX);
+              oCtx.restore();
               psdStack.push({
                 name: `${pPrefix}Panels`,
                 canvas: outCanvas,
@@ -16924,8 +17308,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             } else {
               customIdx++;
               const src = ensurePageLayerCanvas(pg, lyr.id, preset);
-              if (lyr.whiteBorder) drawCanvasWithWhiteBorder(oCtx, src, s.offsetX || 0, lyr.whiteBorderWidth || 6);
-              else oCtx.drawImage(src, s.offsetX || 0, 0);
+              if (lyr.whiteBorder) drawCanvasWithWhiteBorder(oCtx, src, s.offsetX, lyr.whiteBorderWidth || 6);
+              else oCtx.drawImage(src, s.offsetX, 0);
+              oCtx.restore();
               const baseNm = lyr.id === 'pen' ? 'Pen_Ink' : lyr.id === 'draft' ? 'Draft_Blue' : lyr.id === 'tone' ? 'Tone' : `Layer_${customIdx}`;
               psdStack.push({
                 name: `${pPrefix}${baseNm}`,
@@ -16948,14 +17333,16 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (withGuides) {
         const guidesC = createLayerCanvas(totalW, totalH);
         const gCtx = guidesC.getContext('2d');
-        for (const s of validSlots) {
-          drawManuscriptGuides(gCtx, preset, s.offsetX || 0, {
+        for (const s of normSlots) {
+          drawManuscriptGuides(gCtx, preset, s.offsetX, {
             pageIdx: s.pageIdx,
             isSpread,
+            spreadSide: s.side,
+            trimAligned: isTrimAlignedSpread,
             forExport: true
           });
         }
-        if (isSpread) {
+        if (isSpread && !isTrimAlignedSpread) {
           gCtx.save();
           gCtx.strokeStyle = hexToRgba((state.guides && state.guides.color) || '#0ea5e9', 0.65);
           gCtx.lineWidth = 2;
@@ -16976,8 +17363,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
       const compC = createLayerCanvas(totalW, totalH);
       const compCtx = compC.getContext('2d');
-      for (const s of validSlots) {
-        renderSinglePageToContext(compCtx, state.project.pages[s.pageIdx], preset, s.offsetX || 0, false);
+      if (isSpread) {
+        renderSpreadPairToContext(compCtx, normSlots[0].pageIdx, normSlots[1].pageIdx, preset, false);
+      } else {
+        renderSinglePageForExport(compCtx, normSlots[0].pageIdx, preset, { showGuides: false });
       }
       return buildPsdBlob(totalW, totalH, psdLayers, compC);
     }
@@ -17077,13 +17466,17 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           if (asSpread) {
             const l = getActiveLayout();
             const c = createLayerCanvas(l.totalW, l.totalH), ctx = c.getContext('2d');
-            for (const s of l.slots) renderSinglePageToContext(ctx, state.project.pages[s.pageIdx], preset, s.offsetX, withGuides);
+            if (l.slots.length === 2) {
+              renderSpreadPairToContext(ctx, l.slots[0].pageIdx, l.slots[1].pageIdx, preset, withGuides);
+            } else if (l.slots[0]) {
+              renderSinglePageForExport(ctx, l.slots[0].pageIdx, preset, { showGuides: withGuides });
+            }
             const blob = await canvasToPngBlob(c);
             downloadBlob(blob, `${titleSafe}_spread.png`);
             showToast('現在の見開きを PNG 書き出しました');
           } else {
             const c = createLayerCanvas(preset.canvasW, preset.canvasH);
-            renderSinglePageToContext(c.getContext('2d'), state.project.pages[state.currentPageIdx], preset, 0, withGuides);
+            renderSinglePageForExport(c.getContext('2d'), state.currentPageIdx, preset, { showGuides: withGuides });
             const blob = await canvasToPngBlob(c);
             downloadBlob(blob, `${titleSafe}_P${state.currentPageIdx + 1}.png`);
             showToast(`P${state.currentPageIdx + 1} を PNG 書き出しました`);
@@ -17106,15 +17499,15 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             const sh = sheets[i];
             setExportProgressUI(true, `見開きPNG生成中 (${i + 1}/${sheets.length})...`, (i / sheets.length) * 90);
             await new Promise(r => requestAnimationFrame(r));
-            const c = createLayerCanvas(sh.isSpread ? preset.canvasW * 2 : preset.canvasW, preset.canvasH);
+            const spMetrics = sh.isSpread ? getSpreadLayoutMetrics(preset) : null;
+            const c = createLayerCanvas(sh.isSpread ? spMetrics.totalW : preset.canvasW, preset.canvasH);
             const ctx = c.getContext('2d');
             let fname;
             if (sh.isSpread) {
-              renderSinglePageToContext(ctx, state.project.pages[sh.leftIdx], preset, 0, withGuides);
-              renderSinglePageToContext(ctx, state.project.pages[sh.rightIdx], preset, preset.canvasW, withGuides);
+              renderSpreadPairToContext(ctx, sh.leftIdx, sh.rightIdx, preset, withGuides);
               fname = `${titleSafe}_${fmtP(sh.rightIdx)}-${fmtP(sh.leftIdx)}.png`;
             } else {
-              renderSinglePageToContext(ctx, state.project.pages[sh.pageIdx], preset, 0, withGuides);
+              renderSinglePageForExport(ctx, sh.pageIdx, preset, { showGuides: withGuides });
               fname = `${titleSafe}_${fmtP(sh.pageIdx)}.png`;
             }
             entries.push({ name: fname, bytes: await canvasToPngUint8Array(c) });
@@ -17130,7 +17523,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             setExportProgressUI(true, `PNG生成中 (${i + 1}/${indices.length} : ${fmtP(idx)})...`, (i / indices.length) * 90);
             await new Promise(r => requestAnimationFrame(r));
             const c = createLayerCanvas(preset.canvasW, preset.canvasH);
-            renderSinglePageToContext(c.getContext('2d'), state.project.pages[idx], preset, 0, withGuides);
+            renderSinglePageForExport(c.getContext('2d'), idx, preset, { showGuides: withGuides });
             entries.push({ name: `${titleSafe}_${fmtP(idx)}.png`, bytes: await canvasToPngUint8Array(c) });
           }
           setExportProgressUI(true, 'ZIPファイルをまとめています...', 95);
@@ -17205,8 +17598,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             setExportProgressUI(true, `見開きPSD生成中 (${i + 1}/${sheets.length} : ${sheetLabel})...`, (i / sheets.length) * 90);
             await new Promise(r => requestAnimationFrame(r));
             const slots = sh.isSpread
-              ? [{ pageIdx: sh.leftIdx, offsetX: 0 }, { pageIdx: sh.rightIdx, offsetX: preset.canvasW }]
-              : [{ pageIdx: sh.pageIdx, offsetX: 0 }];
+              ? getSpreadExportSlots(sh.leftIdx, sh.rightIdx, preset)
+              : [{ pageIdx: sh.pageIdx, offsetX: 0, clipX: 0, clipW: preset.canvasW, side: 'single' }];
             const blob = buildSpreadPsdBlob(slots, { withGuides });
             if (blob) {
               entries.push({
@@ -17308,7 +17701,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       return sheets;
     }
 
-    function renderPageForPdf(ctx, page, pageIdx, preset, offsetX, opts) {
+    function renderPageForPdf(ctx, page, pageIdx, preset, offsetX, opts, spreadCtx = null) {
+      const clipX = spreadCtx ? spreadCtx.clipX : offsetX;
+      const clipW = spreadCtx ? spreadCtx.clipW : preset.canvasW;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(clipX, 0, clipW, preset.canvasH);
+      ctx.clip();
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(offsetX, 0, preset.canvasW, preset.canvasH);
       const defsBottomUp = [...getPageLayerDefs(page)].reverse().filter(l => (opts.includeDraft || l.id !== 'draft') && (opts.includeOverlay || !isPanelsDef(l)));
@@ -17328,7 +17728,20 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         for (const b of (page.bubbles || [])) drawSpeechBubble(ctx, b, false);
         ctx.restore();
       }
-      if (opts.includeGuides) drawManuscriptGuides(ctx, preset, offsetX, { pageIdx, forExport: true });
+      if (!spreadCtx) {
+        applyNodoBleedToSinglePageComposite(ctx, pageIdx, preset, opts);
+      }
+      ctx.restore();
+
+      if (opts.includeGuides) {
+        drawManuscriptGuides(ctx, preset, offsetX, {
+          pageIdx,
+          isSpread: !!spreadCtx,
+          spreadSide: spreadCtx ? spreadCtx.side : null,
+          trimAligned: !!(spreadCtx && spreadCtx.trimAligned),
+          forExport: true
+        });
+      }
       if (opts.includeNombre && pageIdx + 1 >= (opts.nombreStartPage || 1)) {
         const displayNum = (opts.nombreStartNum || 1) + (pageIdx + 1 - (opts.nombreStartPage || 1));
         ctx.save();
@@ -17433,21 +17846,26 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           $('#pdf-progress-bar').style.width = `${Math.round((i / sheets.length) * 90)}%`;
           $('#pdf-progress-pct').textContent = `${Math.round((i / sheets.length) * 90)}%`;
           await new Promise(r => requestAnimationFrame(r));
-          const srcW = sheet.isSpread ? preset.canvasW * 2 : preset.canvasW;
+          const spMetrics = sheet.isSpread ? getSpreadLayoutMetrics(preset) : null;
+          const srcW = sheet.isSpread ? spMetrics.totalW : preset.canvasW;
           const outW = Math.max(1, Math.round(srcW * qCfg.scale)), outH = Math.max(1, Math.round(preset.canvasH * qCfg.scale));
           const c = createLayerCanvas(outW, outH), ctx = c.getContext('2d');
           ctx.save(); ctx.scale(qCfg.scale, qCfg.scale);
           if (sheet.isSpread) {
-            renderPageForPdf(ctx, state.project.pages[sheet.leftIdx], sheet.leftIdx, preset, 0, opts);
-            renderPageForPdf(ctx, state.project.pages[sheet.rightIdx], sheet.rightIdx, preset, preset.canvasW, opts);
+            renderPageForPdf(ctx, state.project.pages[sheet.leftIdx], sheet.leftIdx, preset, 0, opts, {
+              clipX: spMetrics.leftClipX, clipW: spMetrics.leftClipW, side: 'left', trimAligned: spMetrics.isTrimAligned
+            });
+            renderPageForPdf(ctx, state.project.pages[sheet.rightIdx], sheet.rightIdx, preset, spMetrics.rightOffsetX, opts, {
+              clipX: spMetrics.rightClipX, clipW: spMetrics.rightClipW, side: 'right', trimAligned: spMetrics.isTrimAligned
+            });
           } else {
-            renderPageForPdf(ctx, state.project.pages[sheet.pageIdx], sheet.pageIdx, preset, 0, opts);
+            renderPageForPdf(ctx, state.project.pages[sheet.pageIdx], sheet.pageIdx, preset, 0, opts, null);
           }
           ctx.restore();
           pagesData.push({
             jpegBytes: dataUrlToUint8Array(c.toDataURL('image/jpeg', qCfg.jpegQ)),
             pixelW: outW, pixelH: outH,
-            ptW: (sheet.isSpread ? preset.mmW * 2 : preset.mmW) * ptPerMm,
+            ptW: (preset.mmW * (srcW / preset.canvasW)) * ptPerMm,
             ptH: preset.mmH * ptPerMm
           });
         }
@@ -18174,9 +18592,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       try {
         const folderId = await ensureDriveAppFolder();
         const preset = getPreset();
-        const page = state.project.pages[state.currentPageIdx];
         const c = createLayerCanvas(preset.canvasW, preset.canvasH);
-        renderSinglePageToContext(c.getContext('2d'), page, preset, 0, false);
+        renderSinglePageForExport(c.getContext('2d'), state.currentPageIdx, preset, { showGuides: false });
         const pngBlob = await new Promise(resolve => c.toBlob(resolve, 'image/png'));
         const fileName = `${sanitizeFilePart(state.project.title)}_P${state.currentPageIdx + 1}.png`;
         await uploadBlobToDrive({ name: fileName, mimeType: 'image/png', blob: pngBlob, folderId });
@@ -18388,6 +18805,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const preset = getPreset(), rects = getFrameRects(preset);
       const specBadge = $('#guide-spec-badge');
       if (specBadge) specBadge.textContent = `${preset.name}｜仕上 ${rects.trimMmW}×${rects.trimMmH}mm｜断切 ${rects.bleedMm}mm｜内枠 ${rects.innerMmW}×${rects.innerMmH}mm`;
+      $$('.guide-spalign-btn').forEach(btn => {
+        const curMode = g.spreadAlign === 'paper' ? 'paper' : 'trim';
+        const active = curMode === btn.dataset.spalign;
+        btn.className = `guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition ${active ? 'bg-cyan-600 text-white font-semibold' : 'text-slate-400 hover:text-white'}`;
+      });
       $$('.guide-bleed-btn').forEach(btn => {
         const active = String(g.bleedMm ?? 'auto') === btn.dataset.bleed;
         btn.className = `guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition ${active ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-white'}`;
@@ -18552,6 +18974,28 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       [['#chk-guide-tombo', 'tombo'], ['#chk-guide-bleed', 'bleed'], ['#chk-guide-trim', 'trim'], ['#chk-guide-inner', 'inner'], ['#chk-guide-safe', 'safe']].forEach(([sel, k]) => {
         const el = $(sel); if (el) el.onchange = (e) => { state.guides[k] = e.target.checked; scheduleAutoSave(); requestRender(); };
       });
+      function setSpreadAlignMode(mode) {
+        const next = mode === 'paper' ? 'paper' : 'trim';
+        if (state.guides.spreadAlign === next) return;
+        if (state.lasso && state.lasso.mode === 'transform') commitLasso();
+        if (state.wandSelection) clearWandSelection(true);
+        clearBubbleMergeSession();
+        clearStrokeRenderCache();
+        state.guides.spreadAlign = next;
+        syncGuideSettingsUI();
+        renderLayersPanel();
+        updateViewportHUD();
+        scheduleAutoSave();
+        fitViewToStage();
+        showToast(
+          next === 'trim'
+            ? '見開き表示を「仕上がり線密着（間隔0mm）」に切り替えました'
+            : '見開き表示を「用紙並置」に切り替えました',
+          1800
+        );
+      }
+      window._setSpreadAlignMode = setSpreadAlignMode;
+      $$('.guide-spalign-btn').forEach(btn => { btn.onclick = () => setSpreadAlignMode(btn.dataset.spalign); });
       $$('.guide-bleed-btn').forEach(btn => { btn.onclick = () => { const v = btn.dataset.bleed; state.guides.bleedMm = v === 'auto' ? 'auto' : parseInt(v, 10); syncGuideSettingsUI(); scheduleAutoSave(); requestRender(); }; });
       $$('.guide-color-btn').forEach(btn => { btn.onclick = () => { state.guides.color = btn.dataset.gcolor; syncGuideSettingsUI(); scheduleAutoSave(); requestRender(); }; });
       $('#rng-guide-opacity').oninput = (e) => { state.guides.opacity = +e.target.value / 100; $('#lbl-guide-opacity').textContent = `${e.target.value}%`; requestRender(); };
@@ -19099,6 +19543,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       uid: (prefix) => uid(prefix),
       showToast: (msg, dur) => showToast(msg, dur),
       getPreset: (proj) => getPreset(proj),
+      getFrameRects: (preset) => getFrameRects(preset),
+      getSpreadLayoutMetrics: (preset, alignMode) => getSpreadLayoutMetrics(preset, alignMode),
       getLayerDefs: (proj, page) => getLayerDefs(proj, page),
       getPageLayerDefs: (page, proj) => getPageLayerDefs(page, proj),
       detachSpreadPartnerLayer: (layerId, pageIdx) => detachSpreadPartnerLayer(layerId, pageIdx),
@@ -19417,12 +19863,20 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       return { leftIdx, rightIdx };
     }
 
-    function getCombinedSpreadBounds(leftPts, rightPts, canvasW) {
-      const shifted = [
-        ...(leftPts || []),
-        ...(rightPts || []).map(p => ({ x: p.x + canvasW, y: p.y }))
-      ];
-      return api.getPanelBounds(shifted);
+    function getAiSpreadMetrics(preset = api.getPreset()) {
+      if (api.getSpreadLayoutMetrics) return api.getSpreadLayoutMetrics(preset);
+      return {
+        mode: 'paper', isTrimAligned: false, seamX: preset.canvasW, rightOffsetX: preset.canvasW,
+        totalW: preset.canvasW * 2, totalH: preset.canvasH,
+        leftClipX: 0, leftClipW: preset.canvasW, rightClipX: preset.canvasW, rightClipW: preset.canvasW
+      };
+    }
+
+    function getCombinedSpreadBounds(leftPts, rightPts, metrics) {
+      const m = (metrics && typeof metrics === 'object') ? metrics : getAiSpreadMetrics();
+      const clampedLeft = (leftPts || []).map(p => ({ x: Math.min(p.x, m.seamX), y: p.y }));
+      const shiftedRight = (rightPts || []).map(p => ({ x: Math.max(m.seamX, p.x + m.rightOffsetX), y: p.y }));
+      return api.getPanelBounds([...clampedLeft, ...shiftedRight]);
     }
 
     function findSpreadPanelPartner(pageIdx, panel) {
@@ -19507,7 +19961,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         if (leftIdx < 0 || rightIdx < 0) return null;
         const leftPanel = leftPage.panels[leftIdx];
         const rightPanel = rightPage.panels[rightIdx];
-        const bounds = getCombinedSpreadBounds(leftPanel.points, rightPanel.points, preset.canvasW);
+        const spreadMetrics = getAiSpreadMetrics(preset);
+        const bounds = getCombinedSpreadBounds(leftPanel.points, rightPanel.points, spreadMetrics);
         return {
           isSpread: true,
           leftPageIdx: addon.target.leftPageIdx,
@@ -19520,6 +19975,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           rightPanelIdx: rightIdx,
           canvasW: preset.canvasW,
           canvasH: preset.canvasH,
+          spreadMetrics,
           bounds
         };
       }
@@ -19609,7 +20065,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           ));
           const isHover = isHoverSingle || isHoverSpreadPart;
 
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
           overlayCtx.save();
+          overlayCtx.beginPath(); overlayCtx.rect(scx, 0, scw, slot.h); overlayCtx.clip();
           overlayCtx.translate(slot.offsetX, 0);
           overlayCtx.beginPath();
           pts.forEach((pt, i) => (i === 0 ? overlayCtx.moveTo(pt.x, pt.y) : overlayCtx.lineTo(pt.x, pt.y)));
@@ -19654,7 +20112,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       }
 
       if (hoverSpread) {
-        const b = getCombinedSpreadBounds(hoverSpread.leftPanel.points, hoverSpread.rightPanel.points, preset.canvasW);
+        const b = getCombinedSpreadBounds(hoverSpread.leftPanel.points, hoverSpread.rightPanel.points, getAiSpreadMetrics(preset));
         const label = `✨ 📖 P${hoverSpread.rightPageIdx + 1}-P${hoverSpread.leftPageIdx + 1} 見開きコマ をAI連携で開く`;
         const fs = Math.round(14 * invScale);
         overlayCtx.save();
@@ -19745,14 +20203,22 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       ctx.fillRect(0, 0, outW, outH);
 
       if (data.isSpread) {
-        const fullSpread = api.createLayerCanvas(preset.canvasW * 2, preset.canvasH);
+        const m = data.spreadMetrics || getAiSpreadMetrics(preset);
+        const fullSpread = api.createLayerCanvas(m.totalW, m.totalH);
         const fCtx = fullSpread.getContext('2d');
+        fCtx.save(); fCtx.beginPath(); fCtx.rect(m.leftClipX, 0, m.leftClipW, m.totalH); fCtx.clip();
         api.renderSinglePageToContext(fCtx, data.leftPage, preset, 0, false);
-        api.renderSinglePageToContext(fCtx, data.rightPage, preset, preset.canvasW, false);
+        fCtx.restore();
+        fCtx.save(); fCtx.beginPath(); fCtx.rect(m.rightClipX, 0, m.rightClipW, m.totalH); fCtx.clip();
+        api.renderSinglePageToContext(fCtx, data.rightPage, preset, m.rightOffsetX, false);
+        fCtx.restore();
 
-        const drawHalf = (pts, offsetX) => {
+        const drawHalf = (pts, offsetX, clipMinX, clipW) => {
           ctx.save();
           ctx.scale(scale, scale);
+          ctx.beginPath();
+          ctx.rect(clipMinX - bounds.minX, -bounds.minY, clipW, m.totalH);
+          ctx.clip();
           ctx.beginPath();
           pts.forEach((pt, i) => {
             const lx = pt.x + offsetX - bounds.minX;
@@ -19765,15 +20231,22 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           ctx.drawImage(fullSpread, -bounds.minX, -bounds.minY);
           ctx.restore();
         };
-        drawHalf(data.leftPanel.points, 0);
-        drawHalf(data.rightPanel.points, preset.canvasW);
+        drawHalf(data.leftPanel.points, 0, m.leftClipX, m.leftClipW);
+        drawHalf(data.rightPanel.points, m.rightOffsetX, m.rightClipX, m.rightClipW);
 
-        // Subtle outer silhouette border (skipping center seam so AI does not draw a vertical divider)
+        // Subtle outer silhouette border (clipped at exact 0mm seam, skipping center divider)
+        const seamPx = (m.seamX - bounds.minX) * scale;
         ctx.save();
         ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
         ctx.lineWidth = 2;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, Math.max(0, seamPx), outH); ctx.clip();
         strokeOpenPanelOutline(ctx, data.leftPanel.points, data.leftPanel.openEdge, preset.canvasW, bounds.minX, bounds.minY, scale);
-        strokeOpenPanelOutline(ctx, data.rightPanel.points, data.rightPanel.openEdge, preset.canvasW, bounds.minX - preset.canvasW, bounds.minY, scale);
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(Math.max(0, seamPx), 0, Math.max(0, outW - seamPx), outH); ctx.clip();
+        strokeOpenPanelOutline(ctx, data.rightPanel.points, data.rightPanel.openEdge, preset.canvasW, bounds.minX - m.rightOffsetX, bounds.minY, scale);
+        ctx.restore();
         ctx.restore();
         return out;
       }
@@ -20039,26 +20512,29 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           originY: 0
         });
 
+        const m = data.spreadMetrics || getAiSpreadMetrics();
+        const seamPx = (m.seamX - originX) * sc;
+
         if (addon.clipToPanel) {
           const mask = api.createLayerCanvas(pw, ph);
           const mCtx = mask.getContext('2d');
           mCtx.fillStyle = '#000000';
-          const fillPoly = (pts, offX, seamPad) => {
+          const fillPoly = (pts, offX, clipX0, clipX1) => {
+            mCtx.save();
+            mCtx.beginPath(); mCtx.rect(clipX0, 0, Math.max(0, clipX1 - clipX0), ph); mCtx.clip();
             mCtx.beginPath();
             pts.forEach((pt, i) => {
-              let x = (pt.x + offX - originX) * sc;
-              if (seamPad !== 0 && ((seamPad > 0 && pt.x >= data.canvasW - 2.5) || (seamPad < 0 && pt.x <= 2.5))) {
-                x += seamPad;
-              }
+              const x = (pt.x + offX - originX) * sc;
               const y = (pt.y - originY) * sc;
               if (i === 0) mCtx.moveTo(x, y);
               else mCtx.lineTo(x, y);
             });
             mCtx.closePath();
             mCtx.fill();
+            mCtx.restore();
           };
-          fillPoly(data.leftPanel.points, 0, 1);
-          fillPoly(data.rightPanel.points, data.canvasW, -1);
+          fillPoly(data.leftPanel.points, 0, 0, seamPx + 1);
+          fillPoly(data.rightPanel.points, m.rightOffsetX, Math.max(0, seamPx - 1), pw);
 
           const tCtx = temp.getContext('2d');
           tCtx.save();
@@ -20076,11 +20552,17 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         ctx.save();
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = Math.max(1.5, 3 * sc);
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, Math.max(0, seamPx), ph); ctx.clip();
         strokeOpenPanelOutline(ctx, data.leftPanel.points, data.leftPanel.openEdge, data.canvasW, originX, originY, sc);
-        strokeOpenPanelOutline(ctx, data.rightPanel.points, data.rightPanel.openEdge, data.canvasW, originX - data.canvasW, originY, sc);
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(Math.max(0, seamPx), 0, Math.max(0, pw - seamPx), ph); ctx.clip();
+        strokeOpenPanelOutline(ctx, data.rightPanel.points, data.rightPanel.openEdge, data.canvasW, originX - m.rightOffsetX, originY, sc);
+        ctx.restore();
 
         // Faint center fold guide line (ノド目安)
-        const seamX = (data.canvasW - originX) * sc;
+        const seamX = seamPx;
         ctx.strokeStyle = 'rgba(14, 165, 233, 0.45)';
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
@@ -20263,9 +20745,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         insertDef(data.leftPage);
         insertDef(data.rightPage);
 
-        // Render & filter once across the full spread region for 100% seamless continuity across the center seam
-        const spreadW = preset.canvasW * 2;
-        const spreadH = preset.canvasH;
+        // Render & filter once across the trim-aligned spread region so both pages & their nodo bleeds stay 100% seamless
+        const m = data.spreadMetrics || getAiSpreadMetrics(preset);
+        const spreadW = m.totalW;
+        const spreadH = m.totalH;
         const tempSpread = api.createLayerCanvas(spreadW, spreadH);
         renderResultToTargetCanvas(tempSpread.getContext('2d'), spreadW, spreadH, null, bounds, addon.importedImg, {
           fitMode: addon.fitMode,
@@ -20294,7 +20777,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           destCtx.restore();
         };
         blitHalf(data.leftPage, data.leftPanel.points, 0);
-        blitHalf(data.rightPage, data.rightPanel.points, preset.canvasW);
+        blitHalf(data.rightPage, data.rightPanel.points, m.rightOffsetX);
 
         data.leftPage.activeLayer = newLayerId;
         data.rightPage.activeLayer = newLayerId;
@@ -20775,7 +21258,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
       const b = sel.bounds || { minX: 0, maxX: 0 };
       const selCx = (b.minX + b.maxX) * 0.5;
-      const srcSlot = layout.slots.find(s => selCx >= s.offsetX && selCx < s.offsetX + s.w)
+      const srcSlot = layout.slots.find(s => selCx >= (s.clipX ?? s.offsetX) && selCx < (s.clipX ?? s.offsetX) + (s.clipW ?? s.w))
         || layout.slots.find(s => s.pageIdx === st.currentPageIdx)
         || layout.slots[0];
       if (!srcSlot) return;
