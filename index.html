@@ -21169,7 +21169,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
   })();
   </script>
 
-<!-- ==================== PAGE-SCOPED LAYER FILTER ADD-ON (v2: Spread-Aware) ==================== -->
+<!-- ==================== PAGE-SCOPED LAYER FILTER ADD-ON (v3: Strict Page & Folder Isolation) ==================== -->
   <script id="mbns-page-layer-filter-addon">
   (() => {
     'use strict';
@@ -21221,7 +21221,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     const statusEl = bar.querySelector('#plf-status');
     const toggleBtn = bar.querySelector('#plf-toggle');
 
-    /* ----- 2. PIXEL PRESENCE CHECK WITH LIGHT CACHE ----- */
+    /* ----- 2. PIXEL PRESENCE CHECK WITH CACHE ----- */
     const pixelCache = new WeakMap();
     let cacheRevision = 1;
 
@@ -21241,6 +21241,13 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     function layerHasPixelsOnPage(page, layerId) {
       if (!page || !page.canvases) return false;
       return canvasHasPixelsCached(page.canvases[layerId]);
+    }
+
+    function findFirstPixelPageId(proj, layerId) {
+      for (let i = 0; i < proj.pages.length; i++) {
+        if (layerHasPixelsOnPage(proj.pages[i], layerId)) return proj.pages[i].id;
+      }
+      return null;
     }
 
     /* ----- 3. ACTIVE PAGE SCOPE (SINGLE OR SPREAD 2P) ----- */
@@ -21264,19 +21271,42 @@ _thumbPageId: pages[0] ? pages[0].id : '',
 
     function syncKnownLayers(proj, curPage) {
       const defs = api.getLayerDefs(proj);
+      const validPageIds = new Set((proj.pages || []).map(p => p.id));
+      const fallbackPageId = (proj.pages && proj.pages[0]) ? proj.pages[0].id : (curPage ? curPage.id : null);
+
       if (proj.id !== lastProjectId) {
         lastProjectId = proj.id;
         lastScopeKey = null;
-        knownLayerIds = new Set(defs.map(d => d.id));
+        knownLayerIds = new Set();
         invalidatePixelCache();
+        for (const d of defs) {
+          knownLayerIds.add(d.id);
+          if (d.builtin || isPanelsDef(d)) continue;
+          if (!d._ownerPageId || !validPageIds.has(d._ownerPageId)) {
+            if (isDrawableDef(d)) {
+              d._ownerPageId = findFirstPixelPageId(proj, d.id) || fallbackPageId;
+            } else if (isFolderDef(d)) {
+              const kids = defs.filter(k => isDrawableDef(k) && k.parentId === d.id && !k.builtin);
+              let inferred = null;
+              for (const k of kids) {
+                inferred = (k._ownerPageId && validPageIds.has(k._ownerPageId)) ? k._ownerPageId : findFirstPixelPageId(proj, k.id);
+                if (inferred) break;
+              }
+              d._ownerPageId = inferred || fallbackPageId;
+            }
+          }
+        }
         return;
       }
+
       for (const d of defs) {
         if (!knownLayerIds.has(d.id)) {
           knownLayerIds.add(d.id);
-          if (!d.builtin && !isPanelsDef(d) && curPage && !d._ownerPageId) {
+          if (!d.builtin && !isPanelsDef(d) && curPage && (!d._ownerPageId || !validPageIds.has(d._ownerPageId))) {
             d._ownerPageId = curPage.id;
           }
+        } else if (!d.builtin && !isPanelsDef(d) && (!d._ownerPageId || !validPageIds.has(d._ownerPageId))) {
+          d._ownerPageId = (isDrawableDef(d) ? findFirstPixelPageId(proj, d.id) : null) || (curPage ? curPage.id : fallbackPageId);
         }
       }
     }
@@ -21287,34 +21317,30 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (def.builtin || isPanelsDef(def)) return true;
 
       if (isDrawableDef(def)) {
-        // 表示中のページ（見開きなら左右どちらか）に描画があれば表示
         for (const idx of scope.sortedIndices) {
           if (layerHasPixelsOnPage(proj.pages[idx], def.id)) return true;
         }
-
-        // 表示外の他ページに描画があるなら隠す
         for (let i = 0; i < proj.pages.length; i++) {
           if (scope.indexSet.has(i)) continue;
           if (layerHasPixelsOnPage(proj.pages[i], def.id)) return false;
         }
-
-        // 全ページ空の新規レイヤー：作成したページが表示範囲内にあるときだけ表示
-        if (def._ownerPageId && !scope.pageIds.has(def._ownerPageId)) {
-          return false;
+        if (def._ownerPageId) {
+          return scope.pageIds.has(def._ownerPageId);
         }
-        return true;
+        return false;
       }
 
       if (isFolderDef(def)) {
         const defs = api.getLayerDefs(proj);
         const kids = defs.filter(d => isDrawableDef(d) && d.parentId === def.id);
-        if (kids.length > 0) {
-          return kids.some(k => shouldShowLayerInScope(k, proj, scope));
-        }
-        if (def._ownerPageId && !scope.pageIds.has(def._ownerPageId)) {
-          return false;
-        }
-        return true;
+        const customKids = kids.filter(k => !k.builtin);
+        const hasBuiltinKid = kids.some(k => k.builtin);
+
+        if (customKids.some(k => shouldShowLayerInScope(k, proj, scope))) return true;
+        if (hasBuiltinKid) return true;
+        if (customKids.length > 0) return false;
+        if (def._ownerPageId) return scope.pageIds.has(def._ownerPageId);
+        return false;
       }
 
       return true;
@@ -21323,6 +21349,32 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     function updateHudBadge(def) {
       const badge = document.getElementById('hud-layer-badge');
       if (badge && def) badge.textContent = `レイヤー: ${def.label}`;
+    }
+
+    function applyDomVisibility(visibleMap, defs) {
+      const hiddenFolderIds = new Set(
+        defs.filter(d => isFolderDef(d) && visibleMap.get(d.id) === false).map(d => d.id)
+      );
+      const hiddenByParent = new Set(
+        defs.filter(d => isDrawableDef(d) && d.parentId && hiddenFolderIds.has(d.parentId)).map(d => d.id)
+      );
+
+      for (const card of layerList.children) {
+        const lid = card.dataset && card.dataset.layerId;
+        if (!lid) continue;
+        const show = !hiddenByParent.has(lid) && (visibleMap.has(lid) ? visibleMap.get(lid) : true);
+        card.classList.toggle('plf-hidden-layer', !show);
+
+        const sel = card.querySelector('.lyr-folder-sel');
+        if (sel) {
+          for (const opt of sel.options) {
+            if (!opt.value) continue;
+            const hideOpt = filterEnabled && hiddenFolderIds.has(opt.value) && !opt.selected;
+            opt.hidden = hideOpt;
+            opt.disabled = hideOpt;
+          }
+        }
+      }
     }
 
     /* ----- 5. APPLY FILTER ----- */
@@ -21352,33 +21404,25 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         for (const d of defs) {
           const show = !filterEnabled || shouldShowLayerInScope(d, proj, scope);
           visibleMap.set(d.id, show);
-          if (!show && isDrawableDef(d)) hiddenCount++;
+          if (!show && (isDrawableDef(d) || isFolderDef(d))) hiddenCount++;
         }
 
-        // 別ページ・別見開きへ移り、選択中レイヤーが隠れた場合は安全なレイヤーへ自動切替
-        if (filterEnabled && (scopeChanged || allowActiveFallback) && !visibleMap.get(st.activeLayer)) {
+        if (filterEnabled && (scopeChanged || allowActiveFallback) && visibleMap.get(st.activeLayer) === false) {
           const fallback =
             defs.find(d => d.id === 'pen' && visibleMap.get(d.id)) ||
             defs.find(d => isDrawableDef(d) && visibleMap.get(d.id));
           if (fallback && st.activeLayer !== fallback.id) {
             st.activeLayer = fallback.id;
             updateHudBadge(fallback);
-            isApplying = false;
             api.renderLayersPanel();
-            return;
           }
         }
 
-        for (const card of layerList.children) {
-          const lid = card.dataset && card.dataset.layerId;
-          if (!lid) continue;
-          const show = visibleMap.has(lid) ? visibleMap.get(lid) : true;
-          card.classList.toggle('plf-hidden-layer', !show);
-        }
+        applyDomVisibility(visibleMap, defs);
 
         if (filterEnabled) {
           statusEl.textContent = hiddenCount > 0
-            ? `📄 ${scope.label}のレイヤー表示（他P ${hiddenCount}枚を非表示）`
+            ? `📄 ${scope.label}のみ表示（他P ${hiddenCount}件を非表示）`
             : `📄 ${scope.label}のレイヤー表示中`;
           statusEl.className = 'text-sky-200 font-semibold truncate';
           toggleBtn.textContent = '全P表示にする';
@@ -21395,12 +21439,16 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     }
 
     let queued = false;
+    let queuedFallback = false;
     function scheduleApply(opts = {}) {
+      if (opts.allowActiveFallback) queuedFallback = true;
       if (queued) return;
       queued = true;
       requestAnimationFrame(() => {
+        const fb = queuedFallback;
         queued = false;
-        applyPageLayerFilter(opts);
+        queuedFallback = false;
+        applyPageLayerFilter({ allowActiveFallback: fb });
       });
     }
 
@@ -21412,7 +21460,35 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       applyPageLayerFilter({ allowActiveFallback: filterEnabled });
     });
 
-    const listObs = new MutationObserver(() => scheduleApply());
+    const stampAfterCreate = () => {
+      const st = api.getState();
+      if (!st || !st.project) return;
+      const curPage = st.project.pages[st.currentPageIdx];
+      if (!curPage) return;
+      syncKnownLayers(st.project, curPage);
+      applyPageLayerFilter();
+    };
+    ['btn-add-layer', 'lui-add-lyr', 'btn-add-folder', 'lui-add-fld', 'btn-add-over-panel-layer', 'btn-batch-commit'].forEach(id => {
+      document.getElementById(id)?.addEventListener('click', () => setTimeout(stampAfterCreate, 0));
+    });
+
+    ['page-list', 'overview-grid'].forEach(id => {
+      document.getElementById(id)?.addEventListener('click', () => {
+        invalidatePixelCache();
+        setTimeout(() => applyPageLayerFilter({ allowActiveFallback: true }), 0);
+      });
+    });
+    document.querySelectorAll('.view-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        invalidatePixelCache();
+        setTimeout(() => applyPageLayerFilter({ allowActiveFallback: true }), 0);
+      });
+    });
+
+    const listObs = new MutationObserver(() => {
+      if (isApplying) return;
+      scheduleApply();
+    });
     listObs.observe(layerList, { childList: true });
 
     const pageBadge = document.getElementById('hud-page-badge');
@@ -21435,9 +21511,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         if (!st || !st.project) return;
         const defs = api.getLayerDefs(st.project);
         const activeDef = defs.find(d => d.id === st.activeLayer);
-        // Builtin layers (pen/draft/tone) are always visible, so skip expensive pixel readback!
         if (activeDef && (activeDef.builtin || isPanelsDef(activeDef))) return;
-        // Only invalidate the active layer's canvas on visible pages, debounced after drawing pauses
         const scope = getActivePageScope(st);
         for (const idx of scope.sortedIndices) {
           const pg = st.project.pages[idx];
@@ -21457,7 +21531,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       setTimeout(() => {
         invalidatePixelCache();
         applyPageLayerFilter({ allowActiveFallback: true });
-      }, 160);
+      }, 220);
     });
 
     applyPageLayerFilter({ allowActiveFallback: true });
