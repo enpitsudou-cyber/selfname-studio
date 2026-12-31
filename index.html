@@ -3045,42 +3045,98 @@
       return _panelBorderScratch;
     }
 
-    function tracePanelPolygons(ctx, panels) {
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 4;
-      ctx.lineJoin = 'miter';
-      for (const pnl of panels) {
-        const pts = pnl.points || [];
-        if (pts.length < 3) continue;
+    function isPanelEdgeOpen(pnl, a, b, pageW) {
+      if (!pnl || !pnl.openEdge) return false;
+      if (pnl.openEdge === 'right') return a.x >= pageW - 2.5 && b.x >= pageW - 2.5;
+      if (pnl.openEdge === 'left') return a.x <= 2.5 && b.x <= 2.5;
+      return false;
+    }
+
+    function polygonHasOpenEdge(pts, openEdge, pageW) {
+      if (!openEdge || !Array.isArray(pts) || pts.length < 3) return false;
+      const fake = { openEdge };
+      for (let i = 0; i < pts.length; i++) {
+        if (isPanelEdgeOpen(fake, pts[i], pts[(i + 1) % pts.length], pageW)) return true;
+      }
+      return false;
+    }
+
+    function strokeSinglePanelBorder(ctx, pnl, pageW) {
+      const pts = pnl && pnl.points ? pnl.points : [];
+      const n = pts.length;
+      if (n < 3) return;
+      if (!pnl.openEdge) {
         ctx.beginPath();
         pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
         ctx.closePath();
         ctx.stroke();
+        return;
+      }
+      const openFlags = new Array(n);
+      let firstOpen = -1;
+      for (let i = 0; i < n; i++) {
+        const isOpen = isPanelEdgeOpen(pnl, pts[i], pts[(i + 1) % n], pageW);
+        openFlags[i] = isOpen;
+        if (isOpen && firstOpen < 0) firstOpen = i;
+      }
+      if (firstOpen < 0) {
+        ctx.beginPath();
+        pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.closePath();
+        ctx.stroke();
+        return;
+      }
+      let inChain = false;
+      for (let k = 1; k < n; k++) {
+        const e = (firstOpen + k) % n;
+        if (!openFlags[e]) {
+          const a = pts[e], b = pts[(e + 1) % n];
+          if (!inChain) {
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            inChain = true;
+          }
+          ctx.lineTo(b.x, b.y);
+        } else if (inChain) {
+          ctx.stroke();
+          inChain = false;
+        }
+      }
+      if (inChain) ctx.stroke();
+    }
+
+    function tracePanelPolygons(ctx, panels, pageW = getPreset().canvasW) {
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+      for (const pnl of panels) {
+        strokeSinglePanelBorder(ctx, pnl, pageW);
       }
     }
 
     function drawPanelBorders(ctx, page, offsetX = 0, options = {}) {
       const panels = page && page.panels ? page.panels : [];
       if (!panels.length) return;
+      const preset = getPreset();
+      const w = preset.canvasW, h = preset.canvasH;
       const hasMask = !!(page && page.panelMask);
 
       if (!hasMask) {
         ctx.save();
         ctx.translate(offsetX, 0);
-        tracePanelPolygons(ctx, panels);
+        tracePanelPolygons(ctx, panels, w);
         ctx.restore();
         return;
       }
 
-      const preset = getPreset();
-      const w = preset.canvasW, h = preset.canvasH;
       const scratch = getPanelBorderScratch(w, h);
       const sCtx = scratch.getContext('2d');
       sCtx.clearRect(0, 0, w, h);
 
       sCtx.save();
       sCtx.globalCompositeOperation = 'source-over';
-      tracePanelPolygons(sCtx, panels);
+      tracePanelPolygons(sCtx, panels, w);
       sCtx.globalCompositeOperation = 'destination-out';
       sCtx.drawImage(page.panelMask, 0, 0);
       sCtx.restore();
@@ -3091,14 +3147,11 @@
         ctx.translate(offsetX, 0);
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.36)';
         ctx.lineWidth = 2.4;
+        ctx.lineCap = 'butt';
+        ctx.lineJoin = 'miter';
         ctx.setLineDash([8, 6]);
         for (const pnl of panels) {
-          const pts = pnl.points || [];
-          if (pts.length < 3) continue;
-          ctx.beginPath();
-          pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-          ctx.closePath();
-          ctx.stroke();
+          strokeSinglePanelBorder(ctx, pnl, w);
         }
         ctx.restore();
       }
@@ -5888,7 +5941,14 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           const polyA = clipPolygonHalfPlane(pnl.points, lx1 + nx * halfG, y1 + ny * halfG, nx, ny);
           const polyB = clipPolygonHalfPlane(pnl.points, lx1 - nx * halfG, y1 - ny * halfG, -nx, -ny);
           if (polyA.length >= 3 && polyB.length >= 3) {
-            nextPanels.push({ id: uid('pnl'), points: polyA }, { id: uid('pnl'), points: polyB });
+            const pageW = getPreset().canvasW;
+            const pA = { id: uid('pnl'), points: polyA };
+            const pB = { id: uid('pnl'), points: polyB };
+            if (pnl.openEdge) {
+              if (polygonHasOpenEdge(polyA, pnl.openEdge, pageW)) pA.openEdge = pnl.openEdge;
+              if (polygonHasOpenEdge(polyB, pnl.openEdge, pageW)) pB.openEdge = pnl.openEdge;
+            }
+            nextPanels.push(pA, pB);
             changed = true;
             continue;
           }
@@ -6566,6 +6626,180 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       scheduleSaveAndThumbs([pageIdx]);
       requestRender();
       showToast(kind === 'full' ? '基本枠コマを追加しました' : '新しいコマを追加しました（ドラッグで位置・サイズ調整できます）', 1800);
+    }
+
+    /**
+     * One-click 2-page spread large panel generator.
+     * Supports: 'full' (基本枠見開き大ゴマ), 'top' (上段大ゴマ+下段コマ), 'bottom' (上段コマ+下段大ゴマ),
+     *           'bleed' (タチキリ見開き大ゴマ), 'borderless' (全面ブチ抜き・枠なし).
+     */
+    function createSpreadLargePanel(kind = 'full') {
+      if (!state.project) return false;
+      const pages = state.project.pages || [];
+      if (state.currentPageIdx === 0) {
+        showToast('P1は単ページです。P2以降の見開きページを選んでから押してください', 2400);
+        return false;
+      }
+      const rightIdx = Math.floor((state.currentPageIdx - 1) / 2) * 2 + 1;
+      const leftIdx = rightIdx + 1;
+      if (leftIdx >= pages.length) {
+        showToast(`P${rightIdx + 1}は対になる左ページがありません。「+1P」でP${leftIdx + 1}を追加してから押してください`, 2600);
+        return false;
+      }
+
+      // Switch to spread view BEFORE pushUndo so Undo captures both pages together
+      if (state.viewMode !== 'spread') {
+        setViewMode('spread');
+      }
+
+      const preset = getPreset();
+      const { inner, bleedRect } = getFrameRects(preset);
+      const leftPage = pages[leftIdx];
+      const rightPage = pages[rightIdx];
+      const gV = Math.max(4, Math.round(state.tools.panel.gutterV ?? state.tools.panel.gutter ?? 28));
+
+      const makeRect = (x0, y0, x1, y1, openEdge = null) => {
+        const obj = {
+          id: uid('pnl'),
+          points: [
+            { x: x0, y: y0 },
+            { x: x1, y: y0 },
+            { x: x1, y: y1 },
+            { x: x0, y: y1 }
+          ]
+        };
+        if (openEdge) obj.openEdge = openEdge;
+        return obj;
+      };
+
+      const labelMap = {
+        full: '見開き大ゴマ（基本枠）',
+        top: '上段 見開き大ゴマ',
+        bottom: '下段 見開き大ゴマ',
+        bleed: '見開きタチキリ大ゴマ',
+        borderless: '見開き全面ブチ抜き'
+      };
+      const actionLabel = labelMap[kind] || '見開き大ゴマ';
+
+      pushUndo(actionLabel);
+      clearSelectedPanel();
+      hoverDeletePanel = null;
+      panelCreateDrag = null;
+
+      if (kind === 'borderless') {
+        leftPage.panels = [];
+        rightPage.panels = [];
+      } else if (kind === 'bleed') {
+        leftPage.panels = [makeRect(bleedRect.x, bleedRect.y, preset.canvasW, bleedRect.y + bleedRect.h, 'right')];
+        rightPage.panels = [makeRect(0, bleedRect.y, bleedRect.x + bleedRect.w, bleedRect.y + bleedRect.h, 'left')];
+      } else if (kind === 'top') {
+        const splitY = Math.round(inner.y + inner.h * 0.52);
+        const topBot = Math.max(inner.y + 40, splitY - Math.round(gV * 0.5));
+        const botTop = Math.min(inner.y + inner.h - 40, splitY + Math.round(gV * 0.5));
+        leftPage.panels = [
+          makeRect(inner.x, inner.y, preset.canvasW, topBot, 'right'),
+          makeRect(inner.x, botTop, inner.x + inner.w, inner.y + inner.h)
+        ];
+        rightPage.panels = [
+          makeRect(0, inner.y, inner.x + inner.w, topBot, 'left'),
+          makeRect(inner.x, botTop, inner.x + inner.w, inner.y + inner.h)
+        ];
+      } else if (kind === 'bottom') {
+        const splitY = Math.round(inner.y + inner.h * 0.46);
+        const topBot = Math.max(inner.y + 40, splitY - Math.round(gV * 0.5));
+        const botTop = Math.min(inner.y + inner.h - 40, splitY + Math.round(gV * 0.5));
+        leftPage.panels = [
+          makeRect(inner.x, inner.y, inner.x + inner.w, topBot),
+          makeRect(inner.x, botTop, preset.canvasW, inner.y + inner.h, 'right')
+        ];
+        rightPage.panels = [
+          makeRect(inner.x, inner.y, inner.x + inner.w, topBot),
+          makeRect(0, botTop, inner.x + inner.w, inner.y + inner.h, 'left')
+        ];
+      } else {
+        // 'full': 2-page basic-frame large panel (seamless across center seam)
+        leftPage.panels = [makeRect(inner.x, inner.y, preset.canvasW, inner.y + inner.h, 'right')];
+        rightPage.panels = [makeRect(0, inner.y, inner.x + inner.w, inner.y + inner.h, 'left')];
+      }
+
+      leftPage.panelSplits = null;
+      rightPage.panelSplits = null;
+      leftPage.panelMask = null;
+      rightPage.panelMask = null;
+
+      renderLayersPanel();
+      scheduleSaveAndThumbs([leftIdx, rightIdx]);
+      requestRender();
+      showToast(`P${rightIdx + 1}-P${leftIdx + 1} に「${actionLabel}」を作成しました（Ctrl+Zで戻せます）`, 2000);
+      return true;
+    }
+
+    let _spreadPanelMenuEl = null;
+    function closeSpreadPanelMenu() {
+      if (_spreadPanelMenuEl) _spreadPanelMenuEl.classList.add('hidden');
+    }
+
+    function toggleSpreadPanelMenu(anchorBtn) {
+      if (!_spreadPanelMenuEl) {
+        const menu = document.createElement('div');
+        menu.id = 'opt-pnl-spread-menu';
+        menu.className = 'hidden fixed z-[140] w-64 bg-[#1c1c21] border border-amber-400/60 rounded-xl p-1.5 shadow-2xl text-xs space-y-1';
+        menu.innerHTML = `
+          <div class="px-2 py-1 text-[10px] font-bold text-amber-300 border-b border-[#34343c]">2ページまたぎ 見開き大ゴマ プリセット</div>
+          <button type="button" data-spkind="full" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/20 text-slate-100 transition flex flex-col">
+            <span class="font-semibold">📖 見開き 全面大ゴマ（基本枠）</span>
+            <span class="text-[10px] text-slate-400">2P全体を1つの枠で繋ぐ（分割ツールで後から分割可）</span>
+          </button>
+          <button type="button" data-spkind="top" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/20 text-slate-100 transition flex flex-col">
+            <span class="font-semibold">⬆ 上段 見開き大ゴマ＋下段コマ</span>
+            <span class="text-[10px] text-slate-400">上半分を2P通し大ゴマ、下半分を左右別コマに</span>
+          </button>
+          <button type="button" data-spkind="bottom" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/20 text-slate-100 transition flex flex-col">
+            <span class="font-semibold">⬇ 下段 見開き大ゴマ＋上段コマ</span>
+            <span class="text-[10px] text-slate-400">上半分を左右別コマ、下半分を2P通し大ゴマに</span>
+          </button>
+          <button type="button" data-spkind="bleed" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/20 text-slate-100 transition flex flex-col">
+            <span class="font-semibold">⤢ 見開き タチキリ大ゴマ（断ち切り）</span>
+            <span class="text-[10px] text-slate-400">外周を断ち切り線まで広げた2P大ゴマ</span>
+          </button>
+          <button type="button" data-spkind="borderless" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-rose-200 transition flex flex-col">
+            <span class="font-semibold">✨ 見開き 全面ブチ抜き（枠なし）</span>
+            <span class="text-[10px] text-rose-300/75">見開き2ページの枠線をまとめて消去</span>
+          </button>
+        `;
+        menu.querySelectorAll('[data-spkind]').forEach(item => {
+          item.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const kind = item.dataset.spkind || 'full';
+            closeSpreadPanelMenu();
+            createSpreadLargePanel(kind);
+          });
+        });
+        document.body.appendChild(menu);
+        document.addEventListener('pointerdown', (e) => {
+          if (menu.classList.contains('hidden')) return;
+          if (menu.contains(e.target) || (e.target && e.target.closest && e.target.closest('#opt-pnl-spread-menu-btn'))) return;
+          closeSpreadPanelMenu();
+        }, true);
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && !menu.classList.contains('hidden')) closeSpreadPanelMenu();
+        }, true);
+        window.addEventListener('resize', closeSpreadPanelMenu);
+        _spreadPanelMenuEl = menu;
+      }
+
+      const isHidden = _spreadPanelMenuEl.classList.contains('hidden');
+      if (!isHidden) {
+        closeSpreadPanelMenu();
+        return;
+      }
+      _spreadPanelMenuEl.classList.remove('hidden');
+      const rect = anchorBtn.getBoundingClientRect();
+      const mw = _spreadPanelMenuEl.offsetWidth || 256;
+      const left = Math.max(8, Math.min(window.innerWidth - mw - 8, rect.left - mw + rect.width));
+      const top = Math.min(window.innerHeight - 260, rect.bottom + 6);
+      _spreadPanelMenuEl.style.left = `${Math.round(left)}px`;
+      _spreadPanelMenuEl.style.top = `${Math.round(top)}px`;
     }
 
     function rebuildPagePanelsFromSplits(page, preset = getPreset()) {
@@ -12114,6 +12348,10 @@ stageCanvas.addEventListener('pointerleave', () => {
             <button type="button" id="opt-pnl-mode-mask" class="px-2 py-0.5 rounded text-[11px] transition ${pMode === 'mask' ? 'bg-purple-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}" title="コマ枠の線だけを部分的に消す／元に戻す（絵を枠にまたがせる表現）">🖌 枠またぎ消し</button>
             <button type="button" id="opt-pnl-mode-delete" class="px-2 py-0.5 rounded text-[11px] transition ${pMode === 'delete' ? 'bg-rose-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}" title="消したいコマをクリックしてコマ枠を消去">🗑 コマ消去</button>
           </div>
+          <div class="inline-flex items-stretch rounded-lg overflow-hidden border border-amber-400/60 shrink-0 shadow-sm">
+            <button type="button" id="opt-pnl-spread-big" class="px-2.5 py-0.5 bg-gradient-to-r from-amber-600/85 to-orange-600/85 hover:from-amber-500 hover:to-orange-500 text-white font-bold text-[11px] transition" title="ワンクリックで2ページまたぎの大きなコマを作成（中央の縦線なし・後から分割可）">📖 見開き大ゴマ</button>
+            <button type="button" id="opt-pnl-spread-menu-btn" class="px-1.5 py-0.5 bg-amber-700/85 hover:bg-amber-600 border-l border-amber-300/40 text-amber-100 text-[10px] font-bold transition" title="上段大ゴマ・下段大ゴマ・タチキリ・ブチ抜きなど他の見開きパターンを選ぶ">▾</button>
+          </div>
           ${pMode === 'mask' ? `
             <div class="flex items-center gap-0.5 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46] shrink-0">
               <button type="button" id="opt-pnl-mask-erase" class="px-2 py-0.5 rounded text-[11px] ${mMode === 'erase' ? 'bg-amber-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">枠線を消す</button>
@@ -12212,6 +12450,11 @@ stageCanvas.addEventListener('pointerleave', () => {
           $('#opt-pnl-mask-reset').onclick = clearPanelMaskOnActivePages;
           $('#opt-pnl-add-over').onclick = addOverPanelLayer;
         }
+
+        const spreadBigBtn = $('#opt-pnl-spread-big');
+        if (spreadBigBtn) spreadBigBtn.onclick = () => { closeSpreadPanelMenu(); createSpreadLargePanel('full'); };
+        const spreadMenuBtn = $('#opt-pnl-spread-menu-btn');
+        if (spreadMenuBtn) spreadMenuBtn.onclick = (e) => { e.stopPropagation(); toggleSpreadPanelMenu(spreadMenuBtn); };
 
         const addSnapBtn = $('#opt-pnl-add-snap');
         if (addSnapBtn) addSnapBtn.onclick = () => { pCfg.snapGuide = !(pCfg.snapGuide !== false); renderToolOptionsBar(); };
