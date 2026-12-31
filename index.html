@@ -509,6 +509,8 @@
             </button>
           </div>
 
+          <div id="layer-scope-bar" class="mb-2 px-2 py-1.5 rounded-xl bg-[#191920] border border-[#34343e] space-y-1.5 text-[10px]"></div>
+
           <div id="layer-list-drawing" class="space-y-2">
             <!-- Dynamic drawing layer, panel frame, & folder cards -->
           </div>
@@ -1781,6 +1783,7 @@
     ];
 
     const TOOLBOX_PREFS_KEY = 'mbns_toolbox_prefs_v1';
+    const LAYER_SCOPE_PREF_KEY = 'mbns_layer_scope_mode_v2';
 
     function getToolMeta(id) {
       return TOOL_CATALOG.find(t => t.id === id) || TOOL_CATALOG[0];
@@ -1906,7 +1909,14 @@
         hiddenTools: [],
         brushDockOpen: false,
         brushGroups: DEFAULT_BRUSH_GROUPS.map(g => ({ ...g, items: [...g.items] })),
-        subColor: '#ffffff'
+        subColor: '#ffffff',
+        layerScopeMode: (() => {
+          try {
+            const v = localStorage.getItem(LAYER_SCOPE_PREF_KEY);
+            if (v === 'page' || v === 'spread' || v === 'all') return v;
+          } catch (_) {}
+          return 'page';
+        })()
       },
       layers: {
         paper:   { visible: true },
@@ -2223,6 +2233,204 @@
       return page.panelMask;
     }
 
+    /* ----- NATIVE PAGE-SCOPED LAYER & FOLDER OWNERSHIP ENGINE ----- */
+    const _layerPixelCache = new WeakMap();
+    let _layerPixelCacheRev = 1;
+
+    function invalidateLayerPixelCache(canvas = null) {
+      if (canvas) {
+        _layerPixelCache.delete(canvas);
+      } else {
+        _layerPixelCacheRev++;
+      }
+    }
+
+    function pageHasLayerPixels(page, layerId) {
+      const c = page && page.canvases && page.canvases[layerId];
+      if (!c || !c.width || !c.height) return false;
+      const hit = _layerPixelCache.get(c);
+      if (hit && hit.rev === _layerPixelCacheRev) return hit.has;
+      const has = isCanvasNonEmpty(c);
+      _layerPixelCache.set(c, { rev: _layerPixelCacheRev, has });
+      return has;
+    }
+
+    function getCurrentPageId(proj = state.project) {
+      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) return null;
+      const idx = Math.max(0, Math.min(proj.pages.length - 1, state.currentPageIdx || 0));
+      return proj.pages[idx] ? proj.pages[idx].id : null;
+    }
+
+    function findFirstPixelPageIdForLayer(proj, layerId) {
+      if (!proj || !Array.isArray(proj.pages)) return null;
+      for (let i = 0; i < proj.pages.length; i++) {
+        if (pageHasLayerPixels(proj.pages[i], layerId)) return proj.pages[i].id;
+      }
+      return null;
+    }
+
+    function assignMissingLayerOwners(proj = state.project) {
+      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) return;
+      const defs = getLayerDefs(proj);
+      const validPageIds = new Set(proj.pages.map(p => p.id));
+      const fallbackPageId = proj.pages[0].id;
+
+      // Pass 1: custom drawable layers
+      for (const d of defs) {
+        if (!d || d.builtin || isPanelsDef(d) || isFolderDef(d)) continue;
+        if (!d.ownerPageId && d._ownerPageId) {
+          d.ownerPageId = d._ownerPageId;
+          delete d._ownerPageId;
+        }
+        if (d.sharedAcrossPages) continue;
+        if (!d.ownerPageId || !validPageIds.has(d.ownerPageId)) {
+          d.ownerPageId = findFirstPixelPageIdForLayer(proj, d.id) || fallbackPageId;
+        }
+      }
+
+      // Pass 2: custom folders
+      for (const d of defs) {
+        if (!isFolderDef(d)) continue;
+        if (!d.ownerPageId && d._ownerPageId) {
+          d.ownerPageId = d._ownerPageId;
+          delete d._ownerPageId;
+        }
+        if (d.sharedAcrossPages) continue;
+        if (!d.ownerPageId || !validPageIds.has(d.ownerPageId)) {
+          const customKids = defs.filter(k => isDrawableLayerDef(k) && k.parentId === d.id && !k.builtin);
+          let inferred = null;
+          for (const k of customKids) {
+            inferred = (k.ownerPageId && validPageIds.has(k.ownerPageId))
+              ? k.ownerPageId
+              : findFirstPixelPageIdForLayer(proj, k.id);
+            if (inferred) break;
+          }
+          d.ownerPageId = inferred || fallbackPageId;
+        }
+      }
+    }
+
+    function getLayerPanelScope(proj = state.project) {
+      if (!proj || !Array.isArray(proj.pages) || !proj.pages.length) {
+        return {
+          mode: state.ui.layerScopeMode || 'page',
+          curIdx: 0,
+          sortedIndices: [],
+          indexSet: new Set(),
+          pageIds: new Set(),
+          label: 'P1',
+          isSpreadView: false,
+          spreadIndices: [],
+          leftIdx: -1,
+          rightIdx: -1
+        };
+      }
+      const curIdx = Math.max(0, Math.min(proj.pages.length - 1, state.currentPageIdx || 0));
+      const layout = getActiveLayout();
+      const layoutSlots = Array.isArray(layout.slots) ? layout.slots : [];
+      const isSpreadView = layoutSlots.length === 2;
+      const spreadIndices = Array.from(new Set(layoutSlots.map(s => s.pageIdx).filter(i => proj.pages[i]))).sort((a, b) => a - b);
+      const leftIdx = isSpreadView ? layoutSlots[0].pageIdx : -1;
+      const rightIdx = isSpreadView ? layoutSlots[1].pageIdx : -1;
+
+      const rawMode = state.ui.layerScopeMode || 'page';
+      let sortedIndices;
+      if (rawMode === 'all') {
+        sortedIndices = proj.pages.map((_, i) => i);
+      } else if (rawMode === 'spread' && isSpreadView) {
+        sortedIndices = spreadIndices;
+      } else {
+        sortedIndices = [curIdx];
+      }
+
+      const indexSet = new Set(sortedIndices);
+      const pageIds = new Set(sortedIndices.map(i => proj.pages[i].id));
+      const label = rawMode === 'all'
+        ? `全${proj.pages.length}P`
+        : (sortedIndices.length === 2 ? `P${sortedIndices[0] + 1}-P${sortedIndices[1] + 1}` : `P${curIdx + 1}`);
+
+      return {
+        mode: rawMode,
+        curIdx,
+        sortedIndices,
+        indexSet,
+        pageIds,
+        label,
+        isSpreadView,
+        spreadIndices,
+        leftIdx,
+        rightIdx
+      };
+    }
+
+    function isLayerDefVisibleInScope(def, scope = null, proj = state.project, defs = null) {
+      if (!def || !proj) return false;
+      const sc = scope || getLayerPanelScope(proj);
+      if (sc.mode === 'all') return true;
+      if (def.builtin || isPanelsDef(def) || def.sharedAcrossPages) return true;
+
+      if (isDrawableLayerDef(def)) {
+        if (def.ownerPageId && sc.pageIds.has(def.ownerPageId)) return true;
+        for (const idx of sc.sortedIndices) {
+          if (pageHasLayerPixels(proj.pages[idx], def.id)) return true;
+        }
+        return false;
+      }
+
+      if (isFolderDef(def)) {
+        if (def.ownerPageId && sc.pageIds.has(def.ownerPageId)) return true;
+        const allDefs = defs || getLayerDefs(proj);
+        const customKids = allDefs.filter(k => isDrawableLayerDef(k) && k.parentId === def.id && !k.builtin);
+        return customKids.some(k => isLayerDefVisibleInScope(k, sc, proj, allDefs));
+      }
+
+      return true;
+    }
+
+    function ensureActiveLayerInScope(scope = null) {
+      if (!state.project) return false;
+      const defs = getLayerDefs(state.project);
+      const sc = scope || getLayerPanelScope(state.project);
+      const activeDef = defs.find(d => d.id === state.activeLayer);
+      if (activeDef && isLayerDefVisibleInScope(activeDef, sc, state.project, defs)) return false;
+
+      const fallback =
+        defs.find(d => d.id === 'pen' && isLayerDefVisibleInScope(d, sc, state.project, defs)) ||
+        defs.find(d => isDrawableLayerDef(d) && isLayerDefVisibleInScope(d, sc, state.project, defs));
+      if (fallback && state.activeLayer !== fallback.id) {
+        state.activeLayer = fallback.id;
+        return true;
+      }
+      return false;
+    }
+
+    function setLayerScopeMode(mode) {
+      const next = (mode === 'all' || mode === 'spread' || mode === 'page') ? mode : 'page';
+      state.ui.layerScopeMode = next;
+      try { localStorage.setItem(LAYER_SCOPE_PREF_KEY, next); } catch (_) {}
+      invalidateLayerPixelCache();
+      ensureActiveLayerInScope();
+      updateViewportHUD();
+      renderLayersPanel();
+    }
+
+    function switchActivePageInSpread(targetPageIdx) {
+      if (!state.project || !state.project.pages[targetPageIdx]) return;
+      if (state.currentPageIdx === targetPageIdx) return;
+      if (state.lasso && state.lasso.mode === 'transform') commitLasso();
+      else if (state.lasso && state.lasso.mode === 'polygon') cancelPolygonSelection();
+      if (state.wandSelection) clearWandSelection(true);
+      clearSelectedPanel();
+      state.currentPageIdx = targetPageIdx;
+      state.selectedBubble = null;
+      invalidateLayerPixelCache();
+      ensureActiveLayerInScope();
+      renderPagesPanel();
+      renderLayersPanel();
+      updateViewportHUD();
+      requestRender();
+    }
+
     /* =========================================================================
        3. LAYER, FOLDER & WHITE-BORDER COMPOSITING
        ========================================================================= */
@@ -2530,6 +2738,7 @@
     function restoreSnapshot(snap) {
       if (!snap || !state.project) return;
       clearStrokeRenderCache();
+      invalidateLayerPixelCache();
       for (const s of snap.snapSlots) {
         const pg = state.project.pages[s.pageIdx];
         if (!pg) continue;
@@ -10990,7 +11199,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         penOnlyBtn.classList.toggle('text-slate-400', !state.prefs.penOnly);
       }
       const layout = getActiveLayout();
-      if (layout.slots.length === 2) $('#hud-page-badge').textContent = `P${layout.slots[1].pageIdx + 1} - P${layout.slots[0].pageIdx + 1}（見開き）`;
+      if (layout.slots.length === 2) $('#hud-page-badge').textContent = `P${layout.slots[1].pageIdx + 1} - P${layout.slots[0].pageIdx + 1}（見開き・選択: P${state.currentPageIdx + 1}）`;
       else if (layout.slots.length === 1) {
         const pNum = layout.slots[0].pageIdx + 1;
         $('#hud-page-badge').textContent = pNum === 1 ? 'P1（単ページ）' : `P${pNum}`;
@@ -12806,7 +13015,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         clipping: false,
         whiteBorder: true,
         whiteBorderWidth: 6,
-        builtin: false
+        builtin: false,
+        ownerPageId: getCurrentPageId()
       };
       const insertIdx = panelsIdx >= 0 ? panelsIdx : 0;
       defs.splice(insertIdx, 0, newLayer);
@@ -12876,7 +13086,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         clipping: false,
         whiteBorder: false,
         whiteBorderWidth: 6,
-        builtin: false
+        builtin: false,
+        ownerPageId: getCurrentPageId()
       };
 
       if (activeItem && isFolderDef(activeItem)) {
@@ -12913,7 +13124,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         clipping: false,
         collapsed: false,
         whiteBorder: false,
-        builtin: false
+        builtin: false,
+        ownerPageId: getCurrentPageId()
       };
 
       const validChildIds = Array.from(new Set(childIds)).filter(id => {
@@ -13102,15 +13314,19 @@ stageCanvas.addEventListener('pointerleave', () => {
       const item = defs.find(d => d.id === itemId);
       if (!item) return;
 
-      if (isDrawableLayerDef(item) && item.parentId) {
-        const siblings = defs.filter(d => isDrawableLayerDef(d) && d.parentId === item.parentId);
+      const scope = getLayerPanelScope();
+      const parentVisible = !!(item.parentId && isLayerDefVisibleInScope(getParentFolderDef(item), scope, state.project, defs));
+
+      if (isDrawableLayerDef(item) && item.parentId && parentVisible) {
+        const siblings = defs.filter(d => isDrawableLayerDef(d) && d.parentId === item.parentId && isLayerDefVisibleInScope(d, scope, state.project, defs));
         const sIdx = siblings.indexOf(item);
         const targetIdx = sIdx + delta;
         if (targetIdx >= 0 && targetIdx < siblings.length) {
-          const iA = defs.indexOf(siblings[sIdx]);
-          const iB = defs.indexOf(siblings[targetIdx]);
-          const [moved] = defs.splice(iA, 1);
-          defs.splice(iB, 0, moved);
+          const targetItem = siblings[targetIdx];
+          const oldIdx = defs.indexOf(item);
+          defs.splice(oldIdx, 1);
+          const newTargetIdx = defs.indexOf(targetItem);
+          defs.splice(delta < 0 ? newTargetIdx : newTargetIdx + 1, 0, item);
         } else if (delta < 0) {
           const oldIdx = defs.indexOf(item);
           defs.splice(oldIdx, 1);
@@ -13128,12 +13344,21 @@ stageCanvas.addEventListener('pointerleave', () => {
           defs.splice(Math.min(defs.length, pIdx + 1 + restKids), 0, item);
         }
       } else {
+        if (isDrawableLayerDef(item) && item.parentId && !parentVisible) {
+          item.parentId = null;
+          item.clipping = false;
+        }
         const roots = getRootItems(defs);
+        const visibleRoots = roots.filter(r => isLayerDefVisibleInScope(r, scope, state.project, defs));
+        const vrIdx = visibleRoots.indexOf(item);
+        const targetVrIdx = vrIdx + delta;
+        if (vrIdx < 0 || targetVrIdx < 0 || targetVrIdx >= visibleRoots.length) return;
+        const targetRoot = visibleRoots[targetVrIdx];
+
         const rIdx = roots.indexOf(item);
-        const targetRIdx = rIdx + delta;
-        if (targetRIdx < 0 || targetRIdx >= roots.length) return;
         const [movedRoot] = roots.splice(rIdx, 1);
-        roots.splice(targetRIdx, 0, movedRoot);
+        const tRootIdx = roots.indexOf(targetRoot);
+        roots.splice(delta < 0 ? tRootIdx : tRootIdx + 1, 0, movedRoot);
 
         const rebuilt = [];
         for (const r of roots) {
@@ -13263,32 +13488,102 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (commitBtn) commitBtn.disabled = count === 0;
     }
 
+    function renderLayerScopeBar(scope, hiddenCount) {
+      const bar = $('#layer-scope-bar');
+      if (!bar || !state.project) return;
+      const mode = scope.mode;
+      const isSpread = scope.isSpreadView;
+
+      const btnCls = (active) => active
+        ? 'px-2 py-0.5 rounded-md bg-sky-600 text-white font-bold transition'
+        : 'px-2 py-0.5 rounded-md text-slate-400 hover:text-slate-200 transition';
+
+      const statusText = mode === 'all'
+        ? '📚 全ページのレイヤーを表示中'
+        : (hiddenCount > 0
+          ? `📄 ${scope.label}のみ（他P ${hiddenCount}件非表示）`
+          : `📄 ${scope.label}のレイヤー`);
+
+      const statusCls = mode === 'all' ? 'text-amber-200 font-semibold truncate' : 'text-sky-200 font-semibold truncate';
+
+      const spreadQuickHtml = (isSpread && mode === 'page' && scope.leftIdx >= 0 && scope.rightIdx >= 0) ? `
+        <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-[#2c2c36]">
+          <span class="text-[9px] text-slate-400 shrink-0">表示中の見開き:</span>
+          <div class="flex items-center gap-1 flex-1 justify-end">
+            <button type="button" data-sp-pg="${scope.leftIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${scope.curIdx === scope.leftIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${scope.leftIdx + 1}（左）</button>
+            <button type="button" data-sp-pg="${scope.rightIdx}" class="lsc-pg-btn px-2 py-0.5 rounded-md border text-[10px] font-semibold transition ${scope.curIdx === scope.rightIdx ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#24242d] hover:bg-[#32323f] border-[#3f3f46] text-slate-300'}">P${scope.rightIdx + 1}（右）</button>
+          </div>
+        </div>
+      ` : '';
+
+      bar.innerHTML = `
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="${statusCls}" title="${escapeAttr(statusText)}">${statusText}</span>
+          <div class="flex items-center gap-0.5 bg-[#121217] border border-[#34343e] rounded-lg p-0.5 shrink-0">
+            <button type="button" data-lsc="page" class="${btnCls(mode === 'page')}" title="選択中の1ページ分のレイヤー・フォルダのみ表示（見開き表示でも他ページは非表示）">単P</button>
+            ${isSpread ? `<button type="button" data-lsc="spread" class="${btnCls(mode === 'spread')}" title="見開き2ページ分のレイヤー・フォルダをまとめて表示">見開き</button>` : ''}
+            <button type="button" data-lsc="all" class="${btnCls(mode === 'all')}" title="プロジェクト内すべてのページのレイヤー・フォルダを表示">全P</button>
+          </div>
+        </div>
+        ${spreadQuickHtml}
+      `;
+
+      bar.querySelectorAll('[data-lsc]').forEach(btn => {
+        btn.onclick = () => setLayerScopeMode(btn.dataset.lsc);
+      });
+      bar.querySelectorAll('.lsc-pg-btn').forEach(btn => {
+        btn.onclick = () => switchActivePageInSpread(parseInt(btn.dataset.spPg, 10));
+      });
+    }
+
     function renderLayersPanel() {
       const container = $('#layer-list-drawing');
       if (!state.project || !container) return;
       const defs = getLayerDefs();
-      const folders = getFolderDefs();
-      const roots = getRootItems(defs);
+      const scope = getLayerPanelScope();
+      const visibleSet = new Set();
+      let hiddenCount = 0;
+
+      for (const d of defs) {
+        const show = isLayerDefVisibleInScope(d, scope, state.project, defs);
+        if (show) visibleSet.add(d.id);
+        else if (isDrawableLayerDef(d) || isFolderDef(d)) hiddenCount++;
+      }
+
+      // Immediately fall back activeLayer if it belongs to another page
+      if (!visibleSet.has(state.activeLayer)) {
+        const fallback =
+          defs.find(d => d.id === 'pen' && visibleSet.has(d.id)) ||
+          defs.find(d => isDrawableLayerDef(d) && visibleSet.has(d.id));
+        if (fallback && state.activeLayer !== fallback.id) {
+          state.activeLayer = fallback.id;
+          updateViewportHUD();
+        }
+      }
+
+      renderLayerScopeBar(scope, hiddenCount);
+
+      const visibleDefs = defs.filter(d => visibleSet.has(d.id));
+      const folders = visibleDefs.filter(d => isFolderDef(d));
+      const visibleRoots = visibleDefs.filter(d => !d.parentId || !visibleSet.has(d.parentId));
       const curPage = state.project.pages[state.currentPageIdx];
-      const abovePanelCount = defs.filter(d => isDrawableLayerDef(d) && isItemAbovePanels(d)).length;
+      const abovePanelCount = visibleDefs.filter(d => isDrawableLayerDef(d) && isItemAbovePanels(d)).length;
       container.innerHTML = '';
 
-      defs.forEach((item) => {
-        if (isDrawableLayerDef(item) && item.parentId) {
-          const parent = getParentFolderDef(item);
-          if (parent && parent.collapsed) return;
-        }
+      visibleDefs.forEach((item) => {
+        const rawParent = isDrawableLayerDef(item) ? getParentFolderDef(item) : null;
+        const parent = (rawParent && visibleSet.has(rawParent.id)) ? rawParent : null;
+        if (parent && parent.collapsed) return;
 
         const isFolder = isFolderDef(item);
         const isPanels = isPanelsDef(item);
         const isActive = state.activeLayer === item.id;
-        const parent = isDrawableLayerDef(item) ? getParentFolderDef(item) : null;
         const parentHidden = !!(parent && !parent.visible);
 
         /* ---- PANEL FRAME Z-ORDER LAYER CARD ---- */
         if (isPanels) {
-          const rootIdx = roots.indexOf(item);
-          const isBottomRoot = rootIdx === roots.length - 1;
+          const rootIdx = visibleRoots.indexOf(item);
+          const isBottomRoot = rootIdx === visibleRoots.length - 1;
           const hasMask = !!(curPage && curPage.panelMask);
 
           const card = document.createElement('div');
@@ -13352,9 +13647,9 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         /* ---- FOLDER CARD ---- */
         if (isFolder) {
-          const children = getFolderChildren(item.id);
-          const rootIdx = roots.indexOf(item);
-          const isBottomRoot = rootIdx === roots.length - 1;
+          const children = getFolderChildren(item.id).filter(c => visibleSet.has(c.id));
+          const rootIdx = visibleRoots.indexOf(item);
+          const isBottomRoot = rootIdx === visibleRoots.length - 1;
           const isClipped = !isBottomRoot && !!item.clipping;
           const abovePanels = isItemAbovePanels(item);
 
@@ -13435,8 +13730,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         }
 
         /* ---- DRAWABLE LAYER CARD ---- */
-        const inFolder = !!item.parentId;
-        const siblings = inFolder ? getFolderChildren(item.parentId) : roots;
+        const inFolder = !!parent;
+        const siblings = inFolder ? getFolderChildren(parent.id).filter(c => visibleSet.has(c.id)) : visibleRoots;
         const sibIdx = siblings.indexOf(item);
         const isBottomInGroup = sibIdx === siblings.length - 1;
         const isClipped = !isBottomInGroup && !!item.clipping;
@@ -13718,7 +14013,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         label: imgImportState.name || `画像 ${customCount + 1}`,
         accent: CUSTOM_LAYER_COLORS[customCount % CUSTOM_LAYER_COLORS.length],
         visible: true, opacity: 1, blendMode: 'source-over', clipping: false,
-        whiteBorder: false, whiteBorderWidth: 6, builtin: false
+        whiteBorder: false, whiteBorderWidth: 6, builtin: false,
+        ownerPageId: page.id
       };
 
       if (activeItem && isFolderDef(activeItem)) {
@@ -14721,7 +15017,8 @@ stageCanvas.addEventListener('pointerleave', () => {
           label: baseName,
           accent: CUSTOM_LAYER_COLORS[customCount % CUSTOM_LAYER_COLORS.length],
           visible: true, opacity: 1.0, blendMode: 'source-over', clipping: false,
-          whiteBorder: false, whiteBorderWidth: 6, builtin: false
+          whiteBorder: false, whiteBorderWidth: 6, builtin: false,
+          ownerPageId: state.project.pages[pageIdx]?.id || getCurrentPageId()
         });
         createdCanvases.set(newId, merged);
       } else {
@@ -14743,7 +15040,8 @@ stageCanvas.addEventListener('pointerleave', () => {
               clipping: !!item.clipping,
               collapsed: !!item.collapsed,
               whiteBorder: false,
-              builtin: false
+              builtin: false,
+              ownerPageId: state.project.pages[pageIdx]?.id || getCurrentPageId()
             });
           } else if (item.type === 'layer' && item.selected) {
             const newId = uid('lyr');
@@ -14772,7 +15070,8 @@ stageCanvas.addEventListener('pointerleave', () => {
               clipping: !!item.clipping,
               whiteBorder: false,
               whiteBorderWidth: 6,
-              builtin: false
+              builtin: false,
+              ownerPageId: state.project.pages[pageIdx]?.id || getCurrentPageId()
             });
             createdCanvases.set(newId, destCanvas);
           }
@@ -14861,7 +15160,9 @@ stageCanvas.addEventListener('pointerleave', () => {
       remapStack(state.undoStack);
       remapStack(state.redoStack);
 
+      invalidateLayerPixelCache();
       renderPagesPanel();
+      renderLayersPanel();
       if (state.viewMode === 'overview') {
         renderOverviewGrid();
       } else if (prevSlots !== getActiveLayout().slots.length) {
@@ -14879,7 +15180,9 @@ stageCanvas.addEventListener('pointerleave', () => {
       const prevSlots = getActiveLayout().slots.length;
       for (let i = 0; i < count; i++) state.project.pages.push(createEmptyPage());
       state.currentPageIdx = state.project.pages.length - 1;
+      invalidateLayerPixelCache();
       renderPagesPanel();
+      renderLayersPanel();
       if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
       scheduleSaveAndThumbs(); showToast(`${count}ページ追加しました`);
     }
@@ -14902,7 +15205,9 @@ stageCanvas.addEventListener('pointerleave', () => {
         bubbles: JSON.parse(JSON.stringify(src.bubbles)).map(b => ({ ...b, id: uid('bub') }))
       };
       state.project.pages.splice(idx + 1, 0, dup); state.currentPageIdx = idx + 1;
+      invalidateLayerPixelCache();
       renderPagesPanel();
+      renderLayersPanel();
       if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
       scheduleSaveAndThumbs(); showToast(`P${idx + 1} を複製しました`);
     }
@@ -15021,6 +15326,7 @@ stageCanvas.addEventListener('pointerleave', () => {
           clearSelectedPanel();
           const prevSlots = getActiveLayout().slots.length;
           state.currentPageIdx = idx; state.selectedBubble = null;
+          invalidateLayerPixelCache();
           renderPagesPanel();
           renderLayersPanel();
           if (prevSlots !== getActiveLayout().slots.length) fitViewToStage(); else { updateViewportHUD(); requestRender(); }
@@ -15499,6 +15805,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         if (pg) {
           pg._pngDirty = true;
           pg._thumbCache = null;
+          if (dirtyLayerId && pg.canvases && pg.canvases[dirtyLayerId]) {
+            invalidateLayerPixelCache(pg.canvases[dirtyLayerId]);
+          } else {
+            invalidateLayerPixelCache();
+          }
           if (!pg._dirtyLayers) pg._dirtyLayers = new Set();
           pg._dirtyLayers.add(dirtyLayerId || '*');
         }
@@ -15567,6 +15878,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       clearBubbleMergeSession();
       clearStrokeRenderCache();
       state.project = proj; state.currentPageIdx = 0;
+      invalidateLayerPixelCache();
+      assignMissingLayerOwners(proj);
       const defs = getLayerDefs(proj);
       const pDef = getPanelsLayerDef(proj);
       setPanelsVisible(pDef ? pDef.visible : true);
@@ -17539,6 +17852,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       $$('.view-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.view === mode));
       if (mode === 'overview') { $('#overview-overlay').classList.remove('hidden'); renderOverviewGrid(); }
       else { $('#overview-overlay').classList.add('hidden'); fitViewToStage(); }
+      invalidateLayerPixelCache();
+      renderLayersPanel();
       updateViewportHUD();
     }
 
@@ -18240,7 +18555,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       scheduleSaveAndThumbs: (idxs) => typeof scheduleSaveAndThumbs === 'function' && scheduleSaveAndThumbs(idxs),
       clearStrokeRenderCache: () => clearStrokeRenderCache(),
       resizeStageCanvas: () => resizeStageCanvas(),
-      isCanvasNonEmpty: (c) => isCanvasNonEmpty(c)
+      isCanvasNonEmpty: (c) => isCanvasNonEmpty(c),
+      getCurrentPageId: (proj) => getCurrentPageId(proj),
+      isLayerVisibleInScope: (def) => isLayerDefVisibleInScope(def)
     };
 
     let _appInitialized = false;
@@ -19054,7 +19371,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         clipping: false,
         whiteBorder: false,
         whiteBorderWidth: 6,
-        builtin: false
+        builtin: false,
+        ownerPageId: data.page.id
       };
 
       const pIdx = defs.findIndex(d => d.id === 'panels' || d.type === 'panels');
@@ -19567,7 +19885,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             clipping: false,
             whiteBorder: false,
             whiteBorderWidth: 6,
-            builtin: false
+            builtin: false,
+            ownerPageId: page.id
           };
           const pIdx = defs.findIndex(d => d.type === 'panels' || d.id === 'panels');
           defs.splice(pIdx >= 0 ? pIdx + 1 : 0, 0, newDef);
@@ -20285,8 +20604,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             st.batchSelectedLayerIds.clear();
             defs.forEach(d => {
               if (!isDrawableDef(d) || !d.visible) return;
+              if (api.isLayerVisibleInScope && !api.isLayerVisibleInScope(d)) return;
               const pf = d.parentId ? folderMap.get(d.parentId) : null;
-              if (pf && !pf.visible) return;
+              if (pf && !pf.visible && (!api.isLayerVisibleInScope || api.isLayerVisibleInScope(pf))) return;
               st.batchSelectedLayerIds.add(d.id);
             });
             const count = st.batchSelectedLayerIds.size;
@@ -20341,7 +20661,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               const newDef = {
                 id: newId, type: 'layer', parentId: sharedParent, label: newLabel,
                 accent: '#e879f9', visible: true, opacity: 1.0, blendMode: 'source-over',
-                clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+                clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false,
+                ownerPageId: allPages ? null : (api.getCurrentPageId ? api.getCurrentPageId() : null),
+                sharedAcrossPages: !!allPages
               };
 
               defs.splice(Math.max(0, topIdx), 0, newDef);
@@ -20448,16 +20770,17 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               return;
             }
 
+            const inCurScope = (d) => allPages || !api.isLayerVisibleInScope || api.isLayerVisibleInScope(d);
             let lowerIdx = -1;
             for (let i = activeIdx + 1; i < defs.length; i++) {
-              if (isDrawableDef(defs[i]) && (defs[i].parentId || null) === (upperDef.parentId || null)) {
+              if (isDrawableDef(defs[i]) && inCurScope(defs[i]) && (defs[i].parentId || null) === (upperDef.parentId || null)) {
                 lowerIdx = i;
                 break;
               }
             }
             if (lowerIdx < 0) {
               for (let i = activeIdx + 1; i < defs.length; i++) {
-                if (isDrawableDef(defs[i])) {
+                if (isDrawableDef(defs[i]) && inCurScope(defs[i])) {
                   lowerIdx = i;
                   break;
                 }
@@ -20563,7 +20886,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             const newDef = {
               id: newId, type: 'layer', parentId: null, label: newLabel,
               accent: '#a78bfa', visible: true, opacity: 1.0, blendMode: 'source-over',
-              clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+              clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: false,
+              ownerPageId: allPages ? null : (api.getCurrentPageId ? api.getCurrentPageId() : null),
+              sharedAcrossPages: !!allPages
             };
 
             const pIdx = defs.findIndex(isPanelsDef);
@@ -20632,7 +20957,9 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               id: newId, type: 'layer', parentId: null, label: newLabel,
               accent: '#fbbf24', visible: true, opacity: folder.opacity ?? 1.0,
               blendMode: (folder.blendMode && folder.blendMode !== 'pass-through') ? folder.blendMode : 'source-over',
-              clipping: !!folder.clipping, whiteBorder: false, whiteBorderWidth: 6, builtin: false
+              clipping: !!folder.clipping, whiteBorder: false, whiteBorderWidth: 6, builtin: false,
+              ownerPageId: allPages ? null : (folder.ownerPageId || (api.getCurrentPageId ? api.getCurrentPageId() : null)),
+              sharedAcrossPages: !!allPages
             };
 
             defs.splice(fldIdx, 0, newDef);
@@ -21166,375 +21493,6 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     } catch (err) {
       console.error('[All-in-One Header Module Error]', err);
     }
-  })();
-  </script>
-
-<!-- ==================== PAGE-SCOPED LAYER FILTER ADD-ON (v3: Strict Page & Folder Isolation) ==================== -->
-  <script id="mbns-page-layer-filter-addon">
-  (() => {
-    'use strict';
-
-    const api = window.__MBNS_API__;
-    if (!api) return;
-
-    const PREF_FILTER_KEY = 'mbns_page_layer_filter_on_v1';
-
-    document.getElementById('plf-style')?.remove();
-    document.getElementById('plf-bar')?.remove();
-
-    const styleEl = document.createElement('style');
-    styleEl.id = 'plf-style';
-    styleEl.textContent = `
-      .plf-hidden-layer {
-        display: none !important;
-      }
-    `;
-    document.head.appendChild(styleEl);
-
-    const layerList = document.getElementById('layer-list-drawing');
-    if (!layerList || !layerList.parentElement) return;
-
-    let filterEnabled = true;
-    try {
-      if (localStorage.getItem(PREF_FILTER_KEY) === '0') filterEnabled = false;
-    } catch (_) {}
-
-    let lastProjectId = null;
-    let lastScopeKey = null;
-    let knownLayerIds = new Set();
-    let isApplying = false;
-
-    const isFolderDef = (d) => !!(d && d.type === 'folder');
-    const isPanelsDef = (d) => !!(d && (d.type === 'panels' || d.id === 'panels'));
-    const isDrawableDef = (d) => !!(d && !isFolderDef(d) && !isPanelsDef(d));
-
-    /* ----- 1. UI BAR ABOVE LAYER LIST ----- */
-    const bar = document.createElement('div');
-    bar.id = 'plf-bar';
-    bar.className = 'mb-1.5 px-2 py-1 rounded-lg bg-[#191920] border border-[#34343e] flex items-center justify-between gap-1.5 text-[10px]';
-    bar.innerHTML = `
-      <span id="plf-status" class="text-slate-300 truncate">📄 表示中ページのレイヤーのみ</span>
-      <button type="button" id="plf-toggle" class="px-2 py-0.5 rounded-md border font-semibold shrink-0 transition">全P表示</button>
-    `;
-    layerList.parentElement.insertBefore(bar, layerList);
-
-    const statusEl = bar.querySelector('#plf-status');
-    const toggleBtn = bar.querySelector('#plf-toggle');
-
-    /* ----- 2. PIXEL PRESENCE CHECK WITH CACHE ----- */
-    const pixelCache = new WeakMap();
-    let cacheRevision = 1;
-
-    function invalidatePixelCache() {
-      cacheRevision++;
-    }
-
-    function canvasHasPixelsCached(canvas) {
-      if (!canvas || !canvas.width || !canvas.height) return false;
-      const hit = pixelCache.get(canvas);
-      if (hit && hit.rev === cacheRevision) return hit.has;
-      const has = (api && typeof api.isCanvasNonEmpty === 'function') ? api.isCanvasNonEmpty(canvas) : false;
-      pixelCache.set(canvas, { rev: cacheRevision, has });
-      return has;
-    }
-
-    function layerHasPixelsOnPage(page, layerId) {
-      if (!page || !page.canvases) return false;
-      return canvasHasPixelsCached(page.canvases[layerId]);
-    }
-
-    function findFirstPixelPageId(proj, layerId) {
-      for (let i = 0; i < proj.pages.length; i++) {
-        if (layerHasPixelsOnPage(proj.pages[i], layerId)) return proj.pages[i].id;
-      }
-      return null;
-    }
-
-    /* ----- 3. ACTIVE PAGE SCOPE (SINGLE OR SPREAD 2P) ----- */
-    function getActivePageScope(st) {
-      const proj = st.project;
-      const layout = api.getActiveLayout ? api.getActiveLayout() : null;
-      const slotIndices = (layout && Array.isArray(layout.slots) && layout.slots.length)
-        ? layout.slots.map(s => s.pageIdx).filter(idx => proj.pages[idx])
-        : [st.currentPageIdx].filter(idx => proj.pages[idx]);
-
-      const sortedIndices = Array.from(new Set(slotIndices)).sort((a, b) => a - b);
-      const indexSet = new Set(sortedIndices);
-      const pageIds = new Set(sortedIndices.map(i => proj.pages[i].id));
-      const scopeKey = sortedIndices.map(i => proj.pages[i].id).join('|');
-      const label = sortedIndices.length === 2
-        ? `P${sortedIndices[0] + 1}-P${sortedIndices[1] + 1}`
-        : `P${(sortedIndices[0] ?? st.currentPageIdx) + 1}`;
-
-      return { sortedIndices, indexSet, pageIds, scopeKey, label, isSpread: sortedIndices.length === 2 };
-    }
-
-    function syncKnownLayers(proj, curPage) {
-      const defs = api.getLayerDefs(proj);
-      const validPageIds = new Set((proj.pages || []).map(p => p.id));
-      const fallbackPageId = (proj.pages && proj.pages[0]) ? proj.pages[0].id : (curPage ? curPage.id : null);
-
-      if (proj.id !== lastProjectId) {
-        lastProjectId = proj.id;
-        lastScopeKey = null;
-        knownLayerIds = new Set();
-        invalidatePixelCache();
-        for (const d of defs) {
-          knownLayerIds.add(d.id);
-          if (d.builtin || isPanelsDef(d)) continue;
-          if (!d._ownerPageId || !validPageIds.has(d._ownerPageId)) {
-            if (isDrawableDef(d)) {
-              d._ownerPageId = findFirstPixelPageId(proj, d.id) || fallbackPageId;
-            } else if (isFolderDef(d)) {
-              const kids = defs.filter(k => isDrawableDef(k) && k.parentId === d.id && !k.builtin);
-              let inferred = null;
-              for (const k of kids) {
-                inferred = (k._ownerPageId && validPageIds.has(k._ownerPageId)) ? k._ownerPageId : findFirstPixelPageId(proj, k.id);
-                if (inferred) break;
-              }
-              d._ownerPageId = inferred || fallbackPageId;
-            }
-          }
-        }
-        return;
-      }
-
-      for (const d of defs) {
-        if (!knownLayerIds.has(d.id)) {
-          knownLayerIds.add(d.id);
-          if (!d.builtin && !isPanelsDef(d) && curPage && (!d._ownerPageId || !validPageIds.has(d._ownerPageId))) {
-            d._ownerPageId = curPage.id;
-          }
-        } else if (!d.builtin && !isPanelsDef(d) && (!d._ownerPageId || !validPageIds.has(d._ownerPageId))) {
-          d._ownerPageId = (isDrawableDef(d) ? findFirstPixelPageId(proj, d.id) : null) || (curPage ? curPage.id : fallbackPageId);
-        }
-      }
-    }
-
-    /* ----- 4. COMPUTE VISIBILITY FOR CURRENT SINGLE / SPREAD SCOPE ----- */
-    function shouldShowLayerInScope(def, proj, scope) {
-      if (!def) return false;
-      if (def.builtin || isPanelsDef(def)) return true;
-
-      if (isDrawableDef(def)) {
-        for (const idx of scope.sortedIndices) {
-          if (layerHasPixelsOnPage(proj.pages[idx], def.id)) return true;
-        }
-        for (let i = 0; i < proj.pages.length; i++) {
-          if (scope.indexSet.has(i)) continue;
-          if (layerHasPixelsOnPage(proj.pages[i], def.id)) return false;
-        }
-        if (def._ownerPageId) {
-          return scope.pageIds.has(def._ownerPageId);
-        }
-        return false;
-      }
-
-      if (isFolderDef(def)) {
-        const defs = api.getLayerDefs(proj);
-        const kids = defs.filter(d => isDrawableDef(d) && d.parentId === def.id);
-        const customKids = kids.filter(k => !k.builtin);
-        const hasBuiltinKid = kids.some(k => k.builtin);
-
-        if (customKids.some(k => shouldShowLayerInScope(k, proj, scope))) return true;
-        if (hasBuiltinKid) return true;
-        if (customKids.length > 0) return false;
-        if (def._ownerPageId) return scope.pageIds.has(def._ownerPageId);
-        return false;
-      }
-
-      return true;
-    }
-
-    function updateHudBadge(def) {
-      const badge = document.getElementById('hud-layer-badge');
-      if (badge && def) badge.textContent = `レイヤー: ${def.label}`;
-    }
-
-    function applyDomVisibility(visibleMap, defs) {
-      const hiddenFolderIds = new Set(
-        defs.filter(d => isFolderDef(d) && visibleMap.get(d.id) === false).map(d => d.id)
-      );
-      const hiddenByParent = new Set(
-        defs.filter(d => isDrawableDef(d) && d.parentId && hiddenFolderIds.has(d.parentId)).map(d => d.id)
-      );
-
-      for (const card of layerList.children) {
-        const lid = card.dataset && card.dataset.layerId;
-        if (!lid) continue;
-        const show = !hiddenByParent.has(lid) && (visibleMap.has(lid) ? visibleMap.get(lid) : true);
-        card.classList.toggle('plf-hidden-layer', !show);
-
-        const sel = card.querySelector('.lyr-folder-sel');
-        if (sel) {
-          for (const opt of sel.options) {
-            if (!opt.value) continue;
-            const hideOpt = filterEnabled && hiddenFolderIds.has(opt.value) && !opt.selected;
-            opt.hidden = hideOpt;
-            opt.disabled = hideOpt;
-          }
-        }
-      }
-    }
-
-    /* ----- 5. APPLY FILTER ----- */
-    function applyPageLayerFilter({ allowActiveFallback = false } = {}) {
-      if (isApplying) return;
-      const st = api.getState();
-      if (!st || !st.project) return;
-
-      const proj = st.project;
-      const curPage = proj.pages[st.currentPageIdx];
-      if (!curPage) return;
-
-      isApplying = true;
-      try {
-        syncKnownLayers(proj, curPage);
-        const scope = getActivePageScope(st);
-        const scopeChanged = scope.scopeKey !== lastScopeKey;
-        if (scopeChanged) {
-          lastScopeKey = scope.scopeKey;
-          invalidatePixelCache();
-        }
-
-        const defs = api.getLayerDefs(proj);
-        const visibleMap = new Map();
-        let hiddenCount = 0;
-
-        for (const d of defs) {
-          const show = !filterEnabled || shouldShowLayerInScope(d, proj, scope);
-          visibleMap.set(d.id, show);
-          if (!show && (isDrawableDef(d) || isFolderDef(d))) hiddenCount++;
-        }
-
-        if (filterEnabled && (scopeChanged || allowActiveFallback) && visibleMap.get(st.activeLayer) === false) {
-          const fallback =
-            defs.find(d => d.id === 'pen' && visibleMap.get(d.id)) ||
-            defs.find(d => isDrawableDef(d) && visibleMap.get(d.id));
-          if (fallback && st.activeLayer !== fallback.id) {
-            st.activeLayer = fallback.id;
-            updateHudBadge(fallback);
-            api.renderLayersPanel();
-          }
-        }
-
-        applyDomVisibility(visibleMap, defs);
-
-        if (filterEnabled) {
-          statusEl.textContent = hiddenCount > 0
-            ? `📄 ${scope.label}のみ表示（他P ${hiddenCount}件を非表示）`
-            : `📄 ${scope.label}のレイヤー表示中`;
-          statusEl.className = 'text-sky-200 font-semibold truncate';
-          toggleBtn.textContent = '全P表示にする';
-          toggleBtn.className = 'px-2 py-0.5 rounded-md bg-[#26262e] hover:bg-[#343440] border border-[#3f3f46] text-slate-300 font-semibold shrink-0 transition';
-        } else {
-          statusEl.textContent = `📚 全ページのレイヤーを表示中`;
-          statusEl.className = 'text-amber-200 font-semibold truncate';
-          toggleBtn.textContent = `${scope.label}のみに戻す`;
-          toggleBtn.className = 'px-2 py-0.5 rounded-md bg-sky-600/35 hover:bg-sky-600/55 border border-sky-400/60 text-sky-100 font-semibold shrink-0 transition';
-        }
-      } finally {
-        isApplying = false;
-      }
-    }
-
-    let queued = false;
-    let queuedFallback = false;
-    function scheduleApply(opts = {}) {
-      if (opts.allowActiveFallback) queuedFallback = true;
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(() => {
-        const fb = queuedFallback;
-        queued = false;
-        queuedFallback = false;
-        applyPageLayerFilter({ allowActiveFallback: fb });
-      });
-    }
-
-    /* ----- 6. EVENT WIRING ----- */
-    toggleBtn.addEventListener('click', () => {
-      filterEnabled = !filterEnabled;
-      try { localStorage.setItem(PREF_FILTER_KEY, filterEnabled ? '1' : '0'); } catch (_) {}
-      invalidatePixelCache();
-      applyPageLayerFilter({ allowActiveFallback: filterEnabled });
-    });
-
-    const stampAfterCreate = () => {
-      const st = api.getState();
-      if (!st || !st.project) return;
-      const curPage = st.project.pages[st.currentPageIdx];
-      if (!curPage) return;
-      syncKnownLayers(st.project, curPage);
-      applyPageLayerFilter();
-    };
-    ['btn-add-layer', 'lui-add-lyr', 'btn-add-folder', 'lui-add-fld', 'btn-add-over-panel-layer', 'btn-batch-commit'].forEach(id => {
-      document.getElementById(id)?.addEventListener('click', () => setTimeout(stampAfterCreate, 0));
-    });
-
-    ['page-list', 'overview-grid'].forEach(id => {
-      document.getElementById(id)?.addEventListener('click', () => {
-        invalidatePixelCache();
-        setTimeout(() => applyPageLayerFilter({ allowActiveFallback: true }), 0);
-      });
-    });
-    document.querySelectorAll('.view-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        invalidatePixelCache();
-        setTimeout(() => applyPageLayerFilter({ allowActiveFallback: true }), 0);
-      });
-    });
-
-    const listObs = new MutationObserver(() => {
-      if (isApplying) return;
-      scheduleApply();
-    });
-    listObs.observe(layerList, { childList: true });
-
-    const pageBadge = document.getElementById('hud-page-badge');
-    if (pageBadge) {
-      const pageObs = new MutationObserver(() => {
-        invalidatePixelCache();
-        scheduleApply({ allowActiveFallback: true });
-      });
-      pageObs.observe(pageBadge, { childList: true, characterData: true, subtree: true });
-    }
-
-    const stageCanvas = api.getStageCanvas();
-    if (stageCanvas) {
-      let plfStrokeTimer = null;
-      stageCanvas.addEventListener('pointerdown', () => {
-        if (plfStrokeTimer) { clearTimeout(plfStrokeTimer); plfStrokeTimer = null; }
-      }, { passive: true });
-      stageCanvas.addEventListener('pointerup', () => {
-        const st = api.getState();
-        if (!st || !st.project) return;
-        const defs = api.getLayerDefs(st.project);
-        const activeDef = defs.find(d => d.id === st.activeLayer);
-        if (activeDef && (activeDef.builtin || isPanelsDef(activeDef))) return;
-        const scope = getActivePageScope(st);
-        for (const idx of scope.sortedIndices) {
-          const pg = st.project.pages[idx];
-          if (pg && pg.canvases && pg.canvases[st.activeLayer]) {
-            pixelCache.delete(pg.canvases[st.activeLayer]);
-          }
-        }
-        if (plfStrokeTimer) clearTimeout(plfStrokeTimer);
-        plfStrokeTimer = setTimeout(() => {
-          plfStrokeTimer = null;
-          scheduleApply();
-        }, 700);
-      }, { passive: true });
-    }
-
-    window.addEventListener('load', () => {
-      setTimeout(() => {
-        invalidatePixelCache();
-        applyPageLayerFilter({ allowActiveFallback: true });
-      }, 220);
-    });
-
-    applyPageLayerFilter({ allowActiveFallback: true });
   })();
   </script>
 
