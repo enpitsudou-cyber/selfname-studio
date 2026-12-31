@@ -7,7 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet" />
   <style>
 
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -619,11 +619,21 @@
         <button id="bub-close" class="px-2 py-1 rounded-lg bg-[#2e2e36] hover:bg-[#3d3d47] text-slate-300">閉じる</button>
       </div>
       <div class="p-4 space-y-3 overflow-y-auto">
-        <div class="flex items-center justify-between gap-2 bg-[#1a1a20] border border-[#34343c] rounded-xl px-3 py-2">
-          <span class="text-slate-200 font-medium">書字方向</span>
-          <div class="flex items-center gap-1 bg-[#121216] rounded-lg p-0.5 border border-[#3f3f46]">
-            <button type="button" id="bub-dir-v" class="px-3 py-1 rounded-md text-[11px] font-semibold bg-sky-600 text-white transition">縦書き</button>
-            <button type="button" id="bub-dir-h" class="px-3 py-1 rounded-md text-[11px] text-slate-300 hover:text-white transition">横書き</button>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="flex items-center justify-between gap-2 bg-[#1a1a20] border border-[#34343c] rounded-xl px-3 py-2">
+            <span class="text-slate-200 font-medium shrink-0">書字方向</span>
+            <div class="flex items-center gap-1 bg-[#121216] rounded-lg p-0.5 border border-[#3f3f46]">
+              <button type="button" id="bub-dir-v" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-sky-600 text-white transition">縦書き</button>
+              <button type="button" id="bub-dir-h" class="px-2.5 py-1 rounded-md text-[11px] text-slate-300 hover:text-white transition">横書き</button>
+            </div>
+          </div>
+          <div class="flex items-center justify-between gap-2 bg-[#1a1a20] border border-[#34343c] rounded-xl px-3 py-2">
+            <span class="text-slate-200 font-medium shrink-0">行揃え</span>
+            <div class="flex items-center gap-0.5 bg-[#121216] rounded-lg p-0.5 border border-[#3f3f46]">
+              <button type="button" id="bub-align-start" class="px-2 py-1 rounded-md text-[11px] font-semibold bg-sky-600 text-white transition">上揃え</button>
+              <button type="button" id="bub-align-center" class="px-2 py-1 rounded-md text-[11px] text-slate-300 hover:text-white transition">中央</button>
+              <button type="button" id="bub-align-end" class="px-2 py-1 rounded-md text-[11px] text-slate-300 hover:text-white transition">下揃え</button>
+            </div>
           </div>
         </div>
         <div>
@@ -661,8 +671,11 @@
             </select>
           </div>
           <div>
-            <label class="block text-[11px] text-slate-400 mb-1">文字サイズ</label>
-            <input id="bub-fontsize" type="number" min="16" max="96" value="34" class="w-full rounded-lg bg-[#151519] border border-[#3f3f46] px-2 py-1.5 text-white" />
+            <label class="block text-[11px] text-slate-400 mb-1">文字サイズ・太字</label>
+            <div class="flex items-center gap-1.5">
+              <input id="bub-fontsize" type="number" min="16" max="96" value="34" class="w-full min-w-0 rounded-lg bg-[#151519] border border-[#3f3f46] px-2 py-1.5 text-white" />
+              <button type="button" id="bub-bold-btn" class="px-2.5 py-1.5 rounded-lg bg-[#151519] hover:bg-[#2b2b34] border border-[#3f3f46] text-slate-300 font-black text-xs shrink-0 transition" title="セリフを太字（極太）にする">B 太字</button>
+            </div>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2">
@@ -2014,7 +2027,7 @@
         eyedropper: { source: 'canvas', target: 'main', autoReturn: false, lastHex: '#111827' },
         rotate: { snap15: false },
         panel:  { mode: 'split', gutter: 22, gutterH: 14, gutterV: 28, linkGutter: false, applyExisting: true, keepAspect: false, snapGuide: true, maskMode: 'erase', maskSize: 28 },
-        bubble: { style: 'oval', direction: 'vertical', fontSize: 34, rubyScale: 0.44, textColor: '#0f172a', textOutline: false, outlineColor: '#ffffff', outlineWidth: 6 }
+        bubble: { style: 'oval', direction: 'vertical', align: 'start', bold: false, fontSize: 34, rubyScale: 0.44, textColor: '#0f172a', textOutline: false, outlineColor: '#ffffff', outlineWidth: 6 }
       },
       selectedBubble: null,
       lasso: null,
@@ -3243,7 +3256,7 @@
         layout.slots.map(s => {
           const pg = state.project.pages[s.pageIdx];
           const pDefs = getPageLayerDefs(pg);
-          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
+          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.direction || 'v'},${b.align || 'start'},${b.bold ? 1 : 0},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
         }).join('|'),
         state.layers.paper.visible?1:0,
         state.layers.bubbles.visible?1:0, state.layers.guides.visible?1:0,
@@ -3672,11 +3685,13 @@
     function drawSpeechBubble(ctx, b, isSelected = false, part = 'all') {
       const lines = (b.text || 'セリフ').split('\n');
       const fs = b.fontSize || 34;
+      const isBold = !!b.bold;
       const rubyScale = Math.max(0.28, Math.min(0.7, Number(b.rubyScale) || 0.44));
       const rubyFs = Math.max(10, Math.round(fs * rubyScale));
-      const mainFont = `600 ${fs}px "Noto Sans JP", sans-serif`;
-      const rubyFont = `600 ${rubyFs}px "Noto Sans JP", sans-serif`;
+      const mainFont = `${isBold ? 900 : 500} ${fs}px "Noto Sans JP", sans-serif`;
+      const rubyFont = `${isBold ? 700 : 500} ${rubyFs}px "Noto Sans JP", sans-serif`;
       const isHorizontal = b.direction === 'horizontal';
+      const align = (b.align === 'center' || b.align === 'end' || b.align === 'start') ? b.align : 'start';
       const isNoFrame = b.style === 'none';
 
       const parsedLines = lines.map(line => parseRubySegments(line));
@@ -3686,6 +3701,7 @@
       ctx.font = mainFont;
 
       let bw, bh;
+      let hMaxLineW = fs;
       let hRowsLayout = null;
       let vColsLayout = null;
 
@@ -3710,7 +3726,7 @@
           return { segs: measuredSegs, lineW, topH, botH, hasRuby, y: 0 };
         });
 
-        const maxLineW = Math.max(fs, ...rows.map(r => r.lineW));
+        hMaxLineW = Math.max(fs, ...rows.map(r => r.lineW));
         const totalTextH = rows.reduce((sum, r) => sum + r.topH + r.botH, 0) + Math.max(0, rows.length - 1) * rowGap;
         let curY = -totalTextH / 2;
         for (const r of rows) {
@@ -3722,7 +3738,7 @@
         const extraOvalPad = (!isNoFrame && b.style !== 'rect') ? fs * 0.25 : 0;
         const padX = (isNoFrame ? fs * 0.45 : fs * 0.95) + extraOvalPad;
         const padY = (isNoFrame ? fs * 0.45 : fs * 0.8) + extraOvalPad;
-        bw = Math.max(fs * (isNoFrame ? 1.8 : 2.6), maxLineW + padX * 2);
+        bw = Math.max(fs * (isNoFrame ? 1.8 : 2.6), hMaxLineW + padX * 2);
         bh = Math.max(fs * (isNoFrame ? 1.5 : 2.1), totalTextH + padY * 2);
       } else {
         const charStep = fs * 1.04;
@@ -3746,24 +3762,36 @@
             }
           }
           const baseCount = Math.max(1, chars.length);
-          const startY = -((baseCount - 1) * charStep) / 2;
-          let minY = startY - fs * 0.55;
-          let maxY = startY + (baseCount - 1) * charStep + fs * 0.55;
+          let relMinY = -fs * 0.55;
+          let relMaxY = (baseCount - 1) * charStep + fs * 0.55;
           for (const rr of rubyRuns) {
-            const midY = startY + (rr.startIdx + (rr.baseLen - 1) / 2) * charStep;
+            const midY = (rr.startIdx + (rr.baseLen - 1) / 2) * charStep;
             const span = (rr.chars.length - 1) * rubyStep;
             const rTop = midY - span / 2 - rubyFs * 0.55;
             const rBot = midY + span / 2 + rubyFs * 0.55;
-            if (rTop < minY) minY = rTop;
-            if (rBot > maxY) maxY = rBot;
+            if (rTop < relMinY) relMinY = rTop;
+            if (rBot > relMaxY) relMaxY = rBot;
           }
+          let startY = 0;
+          if (align === 'center') startY = -((baseCount - 1) * charStep) / 2;
+          else if (align === 'end') startY = -((baseCount - 1) * charStep);
           const leftW = fs * 0.56;
           const rightW = hasRuby ? (fs * 0.54 + rubyFs * 1.18) : (fs * 0.56);
-          return { chars, rubyRuns, startY, colH: maxY - minY, leftW, rightW, hasRuby, x: 0 };
+          return { chars, rubyRuns, baseCount, relMinY, relMaxY, startY, leftW, rightW, hasRuby, x: 0 };
         });
 
+        let globalMinY = Infinity, globalMaxY = -Infinity;
+        for (const c of cols) {
+          const topY = c.startY + c.relMinY;
+          const botY = c.startY + c.relMaxY;
+          if (topY < globalMinY) globalMinY = topY;
+          if (botY > globalMaxY) globalMaxY = botY;
+        }
+        const shiftY = Number.isFinite(globalMinY) ? -((globalMinY + globalMaxY) * 0.5) : 0;
+        for (const c of cols) c.startY += shiftY;
+
         const totalColsW = cols.reduce((sum, c) => sum + c.leftW + c.rightW, 0) + Math.max(0, cols.length - 1) * colGap;
-        const maxColH = Math.max(fs, ...cols.map(c => c.colH));
+        const maxColH = Math.max(fs, Number.isFinite(globalMinY) ? (globalMaxY - globalMinY) : fs);
         let curX = totalColsW / 2;
         for (const c of cols) {
           c.x = curX - c.rightW;
@@ -3834,19 +3862,25 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const hasOutline = !!b.textOutline;
-        const outlineW = Math.max(2, Number(b.outlineWidth) || 6);
-        const rubyOutlineW = Math.max(1.5, outlineW * 0.55);
+        const boldBoostW = isBold ? Math.max(0.8, fs * 0.032) : 0;
+        const boldRubyBoostW = isBold ? Math.max(0.4, rubyFs * 0.028) : 0;
+        const outlineW = Math.max(2, Number(b.outlineWidth) || 6) + boldBoostW;
+        const rubyOutlineW = Math.max(1.5, (Math.max(2, Number(b.outlineWidth) || 6)) * 0.55) + boldRubyBoostW;
         const outlineColor = b.outlineColor || '#ffffff';
 
-        const drawTextPass = (isStrokePass) => {
+        const drawTextPass = (isStrokePass, mainStrokeW = outlineW, rubyStrokeW = rubyOutlineW) => {
           if (isHorizontal) {
             for (const row of hRowsLayout) {
-              let cursorX = -row.lineW / 2;
+              let cursorX = align === 'center'
+                ? -row.lineW / 2
+                : align === 'end'
+                  ? (hMaxLineW / 2 - row.lineW)
+                  : -hMaxLineW / 2;
               for (const seg of row.segs) {
                 const sx = cursorX + seg.segW / 2;
                 ctx.font = mainFont;
                 if (isStrokePass) {
-                  ctx.lineWidth = outlineW;
+                  ctx.lineWidth = mainStrokeW;
                   ctx.strokeText(seg.base, sx, row.y);
                 } else {
                   ctx.fillText(seg.base, sx, row.y);
@@ -3855,7 +3889,7 @@
                   const ry = row.y - fs * 0.54 - rubyFs * 0.56;
                   ctx.font = rubyFont;
                   if (isStrokePass) {
-                    ctx.lineWidth = rubyOutlineW;
+                    ctx.lineWidth = rubyStrokeW;
                     ctx.strokeText(seg.ruby, sx, ry);
                   } else {
                     ctx.fillText(seg.ruby, sx, ry);
@@ -3869,7 +3903,7 @@
             const rubyStep = rubyFs * 1.02;
             for (const col of vColsLayout) {
               ctx.font = mainFont;
-              if (isStrokePass) ctx.lineWidth = outlineW;
+              if (isStrokePass) ctx.lineWidth = mainStrokeW;
               col.chars.forEach((ch, rowIdx) => {
                 const y = col.startY + rowIdx * charStep;
                 if (verticalRotateChars.has(ch)) {
@@ -3885,7 +3919,7 @@
 
               if (col.rubyRuns.length) {
                 ctx.font = rubyFont;
-                if (isStrokePass) ctx.lineWidth = rubyOutlineW;
+                if (isStrokePass) ctx.lineWidth = rubyStrokeW;
                 const rx = col.x + fs * 0.52 + rubyFs * 0.56;
                 for (const rr of col.rubyRuns) {
                   const midY = col.startY + (rr.startIdx + (rr.baseLen - 1) / 2) * charStep;
@@ -3913,7 +3947,15 @@
           ctx.strokeStyle = outlineColor;
           ctx.lineJoin = 'round';
           ctx.miterLimit = 2;
-          drawTextPass(true);
+          drawTextPass(true, outlineW, rubyOutlineW);
+          ctx.restore();
+        }
+        if (isBold) {
+          ctx.save();
+          ctx.strokeStyle = b.textColor || '#0f172a';
+          ctx.lineJoin = 'round';
+          ctx.miterLimit = 2;
+          drawTextPass(true, boldBoostW, boldRubyBoostW);
           ctx.restore();
         }
         drawTextPass(false);
@@ -10713,6 +10755,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           id: uid('bub'), x: wPt.x - targetSlot.offsetX, y: wPt.y, text: 'セリフ',
           style: state.tools.bubble.style || 'oval',
           direction: state.tools.bubble.direction || 'vertical',
+          align: state.tools.bubble.align || 'start',
+          bold: !!state.tools.bubble.bold,
           fontSize: state.tools.bubble.fontSize || 34,
           rubyScale: state.tools.bubble.rubyScale || 0.44,
           textColor: state.tools.bubble.textColor || '#0f172a', textOutline: !!state.tools.bubble.textOutline,
@@ -13347,12 +13391,20 @@ stageCanvas.addEventListener('pointerleave', () => {
       } else if (t === 'bubble') {
         const bCfg = state.tools.bubble;
         const isHoriz = bCfg.direction === 'horizontal';
+        const curAlign = (bCfg.align === 'center' || bCfg.align === 'end') ? bCfg.align : 'start';
+        const isBoldOn = !!bCfg.bold;
         bar.innerHTML = `
           <span class="font-semibold text-emerald-300 shrink-0">セリフ・フキダシ</span>
           <div class="flex items-center gap-0.5 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46] shrink-0" title="新規配置・選択中フキダシの書字方向を切替">
             <button type="button" id="opt-bub-dir-v" class="px-2 py-0.5 rounded text-[11px] transition ${!isHoriz ? 'bg-emerald-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">縦書き</button>
             <button type="button" id="opt-bub-dir-h" class="px-2 py-0.5 rounded text-[11px] transition ${isHoriz ? 'bg-emerald-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">横書き</button>
           </div>
+          <div class="flex items-center gap-0.5 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46] shrink-0" title="改行時の行揃えを切替（新規配置・選択中フキダシに適用）">
+            <button type="button" id="opt-bub-align-start" class="px-1.5 py-0.5 rounded text-[11px] transition ${curAlign === 'start' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">${isHoriz ? '左揃え' : '上揃え'}</button>
+            <button type="button" id="opt-bub-align-center" class="px-1.5 py-0.5 rounded text-[11px] transition ${curAlign === 'center' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">中央</button>
+            <button type="button" id="opt-bub-align-end" class="px-1.5 py-0.5 rounded text-[11px] transition ${curAlign === 'end' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">${isHoriz ? '右揃え' : '下揃え'}</button>
+          </div>
+          <button type="button" id="opt-bub-bold" class="px-2 py-0.5 rounded-lg border text-[11px] font-black transition shrink-0 ${isBoldOn ? 'bg-amber-500 border-amber-300 text-slate-950 shadow' : 'bg-[#18181d] border-[#3f3f46] text-slate-300 hover:text-white'}" title="太字（極太）のON/OFFを切替（新規配置・選択中フキダシに適用）">B 太字</button>
           <label class="flex items-center gap-1.5 shrink-0">形状 <select id="opt-bub-style" class="bg-[#18181d] border border-[#3f3f46] rounded-lg px-2 py-0.5 text-slate-200"><option value="oval" ${bCfg.style === 'oval' ? 'selected' : ''}>通常（楕円）</option><option value="rect" ${bCfg.style === 'rect' ? 'selected' : ''}>ナレーション（角枠）</option><option value="shout" ${bCfg.style === 'shout' ? 'selected' : ''}>叫び（ギザギザ）</option><option value="thought" ${bCfg.style === 'thought' ? 'selected' : ''}>心の声（モコモコ）</option><option value="none" ${bCfg.style === 'none' ? 'selected' : ''}>なし（文字のみ）</option></select></label>
           <label class="flex items-center gap-1.5 shrink-0">文字サイズ <input id="opt-bub-fs" type="range" min="16" max="96" value="${bCfg.fontSize || 34}" class="w-20" /><span id="opt-bub-fs-v" class="font-mono w-7">${bCfg.fontSize || 34}px</span></label>
           <span class="text-[11px] text-slate-400 shrink-0">クリックで新規作成・既存クリックで編集</span>
@@ -13362,6 +13414,18 @@ stageCanvas.addEventListener('pointerleave', () => {
           if (state.selectedBubble && (state.selectedBubble.direction || 'vertical') !== dir) {
             pushUndo('書字方向変更');
             state.selectedBubble.direction = dir;
+            clearStrokeRenderCache();
+            scheduleSaveAndThumbs();
+            requestRender();
+          }
+          renderToolOptionsBar();
+        };
+        const applyBubbleAlign = (alignVal) => {
+          bCfg.align = alignVal;
+          if (state.selectedBubble && (state.selectedBubble.align || 'start') !== alignVal) {
+            pushUndo('行揃え変更');
+            state.selectedBubble.align = alignVal;
+            clearStrokeRenderCache();
             scheduleSaveAndThumbs();
             requestRender();
           }
@@ -13369,6 +13433,22 @@ stageCanvas.addEventListener('pointerleave', () => {
         };
         $('#opt-bub-dir-v').onclick = () => applyBubbleDir('vertical');
         $('#opt-bub-dir-h').onclick = () => applyBubbleDir('horizontal');
+        const toggleBubbleBold = () => {
+          const next = !bCfg.bold;
+          bCfg.bold = next;
+          if (state.selectedBubble && !!state.selectedBubble.bold !== next) {
+            pushUndo(next ? '太字ON' : '太字OFF');
+            state.selectedBubble.bold = next;
+            clearStrokeRenderCache();
+            scheduleSaveAndThumbs();
+            requestRender();
+          }
+          renderToolOptionsBar();
+        };
+        $('#opt-bub-align-start').onclick = () => applyBubbleAlign('start');
+        $('#opt-bub-align-center').onclick = () => applyBubbleAlign('center');
+        $('#opt-bub-align-end').onclick = () => applyBubbleAlign('end');
+        $('#opt-bub-bold').onclick = toggleBubbleBold;
         $('#opt-bub-style').onchange = (e) => { bCfg.style = e.target.value; };
         $('#opt-bub-fs').oninput = (e) => {
           bCfg.fontSize = +e.target.value;
@@ -16189,6 +16269,8 @@ stageCanvas.addEventListener('pointerleave', () => {
             text: line.replace(/^[^「]+「|」$/g, ''),
             style: state.tools.bubble.style || 'oval',
             direction: state.tools.bubble.direction || 'vertical',
+            align: state.tools.bubble.align || 'start',
+            bold: !!state.tools.bubble.bold,
             fontSize: state.tools.bubble.fontSize || 34,
             rubyScale: state.tools.bubble.rubyScale || 0.44,
             textColor: state.tools.bubble.textColor || '#0f172a',
@@ -16206,16 +16288,36 @@ stageCanvas.addEventListener('pointerleave', () => {
     function openBubbleEditor(bubble) {
       const modal = $('#modal-bubble-edit');
       let editDir = bubble.direction === 'horizontal' ? 'horizontal' : 'vertical';
+      let editAlign = (bubble.align === 'center' || bubble.align === 'end' || bubble.align === 'start') ? bubble.align : 'start';
       const btnDirV = $('#bub-dir-v'), btnDirH = $('#bub-dir-h'), txtLabel = $('#bub-text-label');
+      const btnAlignS = $('#bub-align-start'), btnAlignC = $('#bub-align-center'), btnAlignE = $('#bub-align-end');
+      const syncAlignBtns = () => {
+        const isH = editDir === 'horizontal';
+        if (btnAlignS) {
+          btnAlignS.textContent = isH ? '左揃え' : '上揃え';
+          btnAlignS.className = `px-2 py-1 rounded-md text-[11px] transition ${editAlign === 'start' ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
+        }
+        if (btnAlignC) {
+          btnAlignC.className = `px-2 py-1 rounded-md text-[11px] transition ${editAlign === 'center' ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
+        }
+        if (btnAlignE) {
+          btnAlignE.textContent = isH ? '右揃え' : '下揃え';
+          btnAlignE.className = `px-2 py-1 rounded-md text-[11px] transition ${editAlign === 'end' ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
+        }
+      };
       const syncDirBtns = () => {
         const isH = editDir === 'horizontal';
-        if (btnDirV) btnDirV.className = `px-3 py-1 rounded-md text-[11px] transition ${!isH ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
-        if (btnDirH) btnDirH.className = `px-3 py-1 rounded-md text-[11px] transition ${isH ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
+        if (btnDirV) btnDirV.className = `px-2.5 py-1 rounded-md text-[11px] transition ${!isH ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
+        if (btnDirH) btnDirH.className = `px-2.5 py-1 rounded-md text-[11px] transition ${isH ? 'font-semibold bg-sky-600 text-white' : 'text-slate-300 hover:text-white'}`;
         if (txtLabel) txtLabel.textContent = isH ? 'セリフ内容（改行で横行が増えます）' : 'セリフ内容（改行で縦列が増えます）';
+        syncAlignBtns();
       };
       syncDirBtns();
       if (btnDirV) btnDirV.onclick = () => { editDir = 'vertical'; syncDirBtns(); };
       if (btnDirH) btnDirH.onclick = () => { editDir = 'horizontal'; syncDirBtns(); };
+      if (btnAlignS) btnAlignS.onclick = () => { editAlign = 'start'; syncAlignBtns(); };
+      if (btnAlignC) btnAlignC.onclick = () => { editAlign = 'center'; syncAlignBtns(); };
+      if (btnAlignE) btnAlignE.onclick = () => { editAlign = 'end'; syncAlignBtns(); };
 
       const textArea = $('#bub-text');
       const rubyBaseInput = $('#bub-ruby-base');
@@ -16278,6 +16380,17 @@ stageCanvas.addEventListener('pointerleave', () => {
         };
       }
 
+      let editBold = !!bubble.bold;
+      const boldBtn = $('#bub-bold-btn');
+      const syncBoldBtn = () => {
+        if (boldBtn) {
+          boldBtn.className = `px-2.5 py-1.5 rounded-lg border font-black text-xs shrink-0 transition ${editBold ? 'bg-amber-500 border-amber-300 text-slate-950 shadow' : 'bg-[#151519] hover:bg-[#2b2b34] border-[#3f3f46] text-slate-300'}`;
+        }
+        if (textArea) textArea.classList.toggle('font-bold', editBold);
+      };
+      syncBoldBtn();
+      if (boldBtn) boldBtn.onclick = () => { editBold = !editBold; syncBoldBtn(); };
+
       const styleEl = $('#bub-style');
       const fontSizeEl = $('#bub-fontsize');
       if (styleEl) styleEl.value = bubble.style || 'oval';
@@ -16323,10 +16436,15 @@ stageCanvas.addEventListener('pointerleave', () => {
       const close = () => { modal.classList.add('hidden'); modal.classList.remove('flex'); };
       $('#bub-close').onclick = close;
       $('#bub-save').onclick = () => {
-        bubble.text = textArea.value.trim() || 'セリフ';
+        const rawText = textArea.value.replace(/\r\n/g, '\n');
+        bubble.text = rawText.trim() ? rawText : 'セリフ';
         if (styleEl) bubble.style = styleEl.value;
         bubble.direction = editDir;
         state.tools.bubble.direction = editDir;
+        bubble.align = editAlign;
+        state.tools.bubble.align = editAlign;
+        bubble.bold = editBold;
+        state.tools.bubble.bold = editBold;
         if (fontSizeEl) bubble.fontSize = Math.max(16, Math.min(96, parseInt(fontSizeEl.value, 10) || 34));
         const nextRubyScale = rubyScaleRange ? Math.max(0.3, Math.min(0.65, Number(rubyScaleRange.value) / 100)) : 0.44;
         bubble.rubyScale = nextRubyScale;
@@ -16335,6 +16453,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (outlineChk) bubble.textOutline = outlineChk.checked;
         if (outlineColorInput) bubble.outlineColor = outlineColorInput.value;
         if (outlineWidthInput) bubble.outlineWidth = parseInt(outlineWidthInput.value, 10) || 6;
+        clearStrokeRenderCache();
         close(); renderToolOptionsBar(); scheduleSaveAndThumbs(); requestRender();
       };
       $('#bub-delete').onclick = () => {
