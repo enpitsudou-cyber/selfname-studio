@@ -300,10 +300,10 @@
 
       <!-- Floating HUD: Active Layer & Page Info -->
       <div class="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 z-10">
-        <div id="hud-page-badge" class="px-2.5 py-1 rounded-lg bg-[#1c1c21]/90 border border-[#3f3f46] text-[11px] font-semibold text-slate-200 backdrop-blur-sm shadow">
+        <div id="hud-page-badge" class="px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-[#3f3f46] text-[11px] font-semibold text-slate-200 shadow">
           P1 - P2
         </div>
-        <div id="hud-layer-badge" class="px-2.5 py-1 rounded-lg bg-[#1c1c21]/90 border border-sky-500/40 text-[11px] font-semibold text-sky-200 backdrop-blur-sm shadow">
+        <div id="hud-layer-badge" class="px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-sky-500/40 text-[11px] font-semibold text-sky-200 shadow">
           レイヤー: ペン入れ
         </div>
       </div>
@@ -329,7 +329,7 @@
       </div>
 
       <!-- Floating Snap Ruler Controls (Position / Angle / Presets) -->
-      <div id="snap-bar" class="hidden absolute top-2.5 right-2.5 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[92%] bg-[#1c1c21]/95 border border-emerald-500/50 rounded-xl px-2.5 py-1.5 shadow-2xl backdrop-blur-sm text-[11px]">
+      <div id="snap-bar" class="hidden absolute top-2.5 right-2.5 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[92%] bg-[#1c1c21]/95 border border-emerald-500/50 rounded-xl px-2.5 py-1.5 shadow-2xl text-[11px]">
         <!-- Populated dynamically by renderSnapBar() -->
       </div>
 
@@ -2876,13 +2876,15 @@
     let _hcLastShown = false;
     let _hcLastSize = -1;
     let _hcLastColor = '';
+    let _hcLastX = -9999;
+    let _hcLastY = -9999;
     function getHoverCursorEl() {
       if (_hoverCursorEl) return _hoverCursorEl;
       const container = $('#stage-container');
       if (!container) return null;
       const el = document.createElement('div');
       el.id = 'hover-brush-cursor';
-      el.style.cssText = 'position:absolute;top:0;left:0;box-sizing:border-box;border-radius:9999px;pointer-events:none;display:none;z-index:15;will-change:transform;box-shadow:0 0 0 1px rgba(255,255,255,0.9),inset 0 0 0 1px rgba(255,255,255,0.85);';
+      el.style.cssText = 'position:absolute;top:0;left:0;box-sizing:border-box;border-radius:9999px;pointer-events:none;display:none;z-index:15;will-change:transform;contain:layout style size;outline:1px solid rgba(255,255,255,0.85);';
       container.appendChild(el);
       _hoverCursorEl = el;
       return el;
@@ -2910,7 +2912,7 @@
           ? (state.tools.select.shape === 'erase' ? 'rgba(244, 63, 94, 0.95)' : 'rgba(56, 189, 248, 0.95)')
           : state.activeTool === 'eraser' ? 'rgba(244, 63, 94, 0.9)' : 'rgba(15, 23, 42, 0.85)';
 
-      if (!_hcLastShown) { el.style.display = 'block'; _hcLastShown = true; }
+      if (!_hcLastShown) { el.style.display = 'block'; _hcLastShown = true; _hcLastX = -9999; }
       if (_hcLastSize !== size) {
         el.style.width = `${size}px`;
         el.style.height = `${size}px`;
@@ -2920,7 +2922,13 @@
         el.style.border = `1.5px solid ${ringColor}`;
         _hcLastColor = ringColor;
       }
-      el.style.transform = `translate3d(${(hoverCursor.sx - r).toFixed(1)}px, ${(hoverCursor.sy - r).toFixed(1)}px, 0)`;
+      const tx = hoverCursor.sx - r;
+      const ty = hoverCursor.sy - r;
+      if (Math.abs(tx - _hcLastX) >= 0.2 || Math.abs(ty - _hcLastY) >= 0.2) {
+        el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+        _hcLastX = tx;
+        _hcLastY = ty;
+      }
     }
 
     function drawHoverCursor() {
@@ -2938,13 +2946,19 @@
       });
     }
 
-    function invalidateStageRect() {}
-    function getStageRect() {
-      return stageCanvas.getBoundingClientRect();
+    let _cachedStageRect = null;
+    let _stageRectDirty = true;
+    function invalidateStageRect() { _stageRectDirty = true; }
+    function getStageRect(forceRefresh = false) {
+      if (forceRefresh || _stageRectDirty || !_cachedStageRect || _cachedStageRect.width <= 0) {
+        _cachedStageRect = stageCanvas.getBoundingClientRect();
+        _stageRectDirty = false;
+      }
+      return _cachedStageRect;
     }
 
     function syncStageBackingStore(shiftViewOnResize = false) {
-      const rect = stageCanvas.getBoundingClientRect();
+      const rect = getStageRect(shiftViewOnResize);
       const cw = rect.width > 0 ? rect.width : Math.max(1, ($('#stage-container')?.clientWidth || 1));
       const ch = rect.height > 0 ? rect.height : Math.max(1, ($('#stage-container')?.clientHeight || 1));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2954,7 +2968,8 @@
         stageCanvas.width !== targetW ||
         stageCanvas.height !== targetH ||
         Math.abs((stageCanvas._lastCw || 0) - cw) > 0.25 ||
-        Math.abs((stageCanvas._lastCh || 0) - ch) > 0.25
+        Math.abs((stageCanvas._lastCh || 0) - ch) > 0.25 ||
+        stageCanvas._lastDpr !== dpr
       );
       if (changed) {
         const prevW = stageCanvas._lastCw || 0;
@@ -2964,18 +2979,22 @@
         stageCanvas._lastDpr = dpr;
         stageCanvas._lastCw = cw;
         stageCanvas._lastCh = ch;
+        stageCtx.setTransform(targetW / cw, 0, 0, targetH / ch, 0, 0);
         if (shiftViewOnResize && state.project && prevW > 0 && prevH > 0 && (Math.abs(prevW - cw) > 0.5 || Math.abs(prevH - ch) > 0.5)) {
           state.view.x += (cw - prevW) * 0.5;
           state.view.y += (ch - prevH) * 0.5;
         }
       }
-      stageCtx.setTransform(targetW / cw, 0, 0, targetH / ch, 0, 0);
       return { cw, ch, changed };
     }
 
     function resizeStageCanvas() {
+      invalidateStageRect();
       const { changed } = syncStageBackingStore(true);
-      if (changed && state.project) requestRender();
+      if (changed && state.project) {
+        if (activeStroke) activeStroke._needsFullRender = true;
+        requestRender();
+      }
     }
 
     function fitViewToStage() {
@@ -3945,8 +3964,49 @@
       ctx.restore();
     }
 
-    function drawDrawableLayerWithActiveStroke(targetCtx, lyr, layout, preset, spreadW, spreadH) {
-      const renderDirect = (destCtx) => {
+    function blitSubRect(ctx, src, srcOffsetX, rx, ry, rw, rh) {
+      if (!src || rw <= 0 || rh <= 0) return;
+      const ix0 = Math.max(rx, srcOffsetX);
+      const iy0 = Math.max(ry, 0);
+      const ix1 = Math.min(rx + rw, srcOffsetX + src.width);
+      const iy1 = Math.min(ry + rh, src.height);
+      const iw = ix1 - ix0, ih = iy1 - iy0;
+      if (iw <= 0 || ih <= 0) return;
+      ctx.drawImage(src, ix0 - srcOffsetX, iy0, iw, ih, ix0, iy0, iw, ih);
+    }
+
+    function drawCanvasWithWhiteBorderRect(targetCtx, srcCanvas, offsetX, radius, rect) {
+      const w = srcCanvas.width, h = srcCanvas.height;
+      const r = Math.max(2, Math.min(20, Number(radius) || 6));
+      const pad = Math.ceil(r + 2);
+      const sx = Math.max(0, Math.floor(rect.x - offsetX - pad));
+      const sy = Math.max(0, Math.floor(rect.y - pad));
+      const ex = Math.min(w, Math.ceil(rect.x + rect.w - offsetX + pad));
+      const ey = Math.min(h, Math.ceil(rect.y + rect.h + pad));
+      const sw = ex - sx, sh = ey - sy;
+      if (sw <= 0 || sh <= 0) return;
+      const tint = getClipScratchCanvas('HALO_TINT', w, h);
+      const tCtx = tint.getContext('2d');
+      tCtx.clearRect(sx, sy, sw, sh);
+      tCtx.globalCompositeOperation = 'source-over';
+      tCtx.drawImage(srcCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+      tCtx.globalCompositeOperation = 'source-in';
+      tCtx.fillStyle = '#ffffff';
+      tCtx.fillRect(sx, sy, sw, sh);
+      tCtx.globalCompositeOperation = 'source-over';
+
+      const rings = r > 6 ? [{ rad: r * 0.5, steps: 8 }, { rad: r, steps: 14 }] : [{ rad: r, steps: 12 }];
+      for (const ring of rings) {
+        for (let i = 0; i < ring.steps; i++) {
+          const ang = (i / ring.steps) * Math.PI * 2;
+          targetCtx.drawImage(tint, sx, sy, sw, sh, offsetX + sx + Math.cos(ang) * ring.rad, sy + Math.sin(ang) * ring.rad, sw, sh);
+        }
+      }
+      targetCtx.drawImage(srcCanvas, sx, sy, sw, sh, offsetX + sx, sy, sw, sh);
+    }
+
+    function drawDrawableLayerWithActiveStroke(targetCtx, lyr, layout, preset, spreadW, spreadH, dirtyRect = null) {
+      const renderDirect = (destCtx, clipR = null) => {
         if (layerMoveState && layerMoveState.origSpreads && layerMoveState.origSpreads[lyr.id]) {
           destCtx.drawImage(layerMoveState.origSpreads[lyr.id], layerMoveState.dx, layerMoveState.dy);
           return;
@@ -3957,33 +4017,43 @@
         if (maskEraseThis) {
           const mScratch = getMaskEraseScratch(spreadW, spreadH);
           const mCtx = mScratch.getContext('2d');
-          mCtx.clearRect(0, 0, spreadW, spreadH);
+          if (clipR) mCtx.clearRect(clipR.x, clipR.y, clipR.w, clipR.h);
+          else mCtx.clearRect(0, 0, spreadW, spreadH);
           mCtx.globalCompositeOperation = 'source-over';
           mCtx.globalAlpha = 1;
           for (const slot of layout.slots) {
-            mCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset), slot.offsetX, 0);
+            const c = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
+            if (clipR) blitSubRect(mCtx, c, slot.offsetX, clipR.x, clipR.y, clipR.w, clipR.h);
+            else mCtx.drawImage(c, slot.offsetX, 0);
           }
           mCtx.globalCompositeOperation = 'destination-out';
           mCtx.globalAlpha = isFillPenErase ? (activeStroke.opacity ?? 1) : (activeStroke.eraseAlpha ?? 1);
-          mCtx.drawImage(activeStroke.previewCanvas, 0, 0);
+          if (clipR) blitSubRect(mCtx, activeStroke.previewCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else mCtx.drawImage(activeStroke.previewCanvas, 0, 0);
           mCtx.globalCompositeOperation = 'source-over';
           mCtx.globalAlpha = 1;
-          destCtx.drawImage(mScratch, 0, 0);
+          if (clipR) blitSubRect(destCtx, mScratch, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(mScratch, 0, 0);
         } else if (activeStroke && activeStroke.isBubblePen && activeStroke.isMerging && activeStroke.mergeBaseCanvases && activeStroke.layerKey === lyr.id) {
           for (const slot of layout.slots) {
             const baseC = activeStroke.mergeBaseCanvases.get(slot.pageIdx) || ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
-            destCtx.drawImage(baseC, slot.offsetX, 0);
+            if (clipR) blitSubRect(destCtx, baseC, slot.offsetX, clipR.x, clipR.y, clipR.w, clipR.h);
+            else destCtx.drawImage(baseC, slot.offsetX, 0);
           }
         } else {
           for (const slot of layout.slots) {
-            destCtx.drawImage(ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset), slot.offsetX, 0);
+            const c = ensurePageLayerCanvas(state.project.pages[slot.pageIdx], lyr.id, preset);
+            if (clipR) blitSubRect(destCtx, c, slot.offsetX, clipR.x, clipR.y, clipR.w, clipR.h);
+            else destCtx.drawImage(c, slot.offsetX, 0);
           }
         }
  
-   if (activeStroke && activeStroke.isTone && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
-          destCtx.save(); destCtx.globalAlpha = activeStroke.toneCommitAlpha; destCtx.drawImage(activeStroke.previewCanvas, 0, 0); destCtx.restore();
+        if (activeStroke && activeStroke.isTone && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
+          destCtx.save(); destCtx.globalAlpha = activeStroke.toneCommitAlpha;
+          if (clipR) blitSubRect(destCtx, activeStroke.previewCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(activeStroke.previewCanvas, 0, 0);
+          destCtx.restore();
         }
-
         if (activeStroke && activeStroke.isBubblePen && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
           destCtx.save(); destCtx.globalAlpha = activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, 0, 0); destCtx.restore();
         }
@@ -3991,31 +4061,107 @@
           destCtx.save(); destCtx.globalAlpha = activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, 0, 0); destCtx.restore();
         }
         if (activeStroke && activeStroke.isAlphaBuffered && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
-          destCtx.save(); destCtx.globalAlpha = activeStroke.previewCompositeAlpha ?? activeStroke.opacity; destCtx.drawImage(activeStroke.previewCanvas, 0, 0); destCtx.restore();
+          destCtx.save(); destCtx.globalAlpha = activeStroke.previewCompositeAlpha ?? activeStroke.opacity;
+          if (clipR) blitSubRect(destCtx, activeStroke.previewCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+          else destCtx.drawImage(activeStroke.previewCanvas, 0, 0);
+          destCtx.restore();
         }
         if (activeStroke && activeStroke.isFuchi && activeStroke.layerKey === lyr.id) {
-          drawFuchiComposite(destCtx, activeStroke, 0);
+          drawFuchiComposite(destCtx, activeStroke, 0, clipR);
         }
       };
 
       if (lyr.whiteBorder) {
         const src = getClipScratchCanvas('HALO_SRC', spreadW, spreadH);
         const sCtx = src.getContext('2d');
-        sCtx.clearRect(0, 0, spreadW, spreadH);
-        renderDirect(sCtx);
-        drawCanvasWithWhiteBorder(targetCtx, src, 0, lyr.whiteBorderWidth || 6);
+        const wbR = lyr.whiteBorderWidth || 6;
+        if (dirtyRect) {
+          const pad = Math.ceil(wbR + 2);
+          const expanded = {
+            x: Math.max(0, dirtyRect.x - pad),
+            y: Math.max(0, dirtyRect.y - pad),
+            w: 0, h: 0
+          };
+          expanded.w = Math.min(spreadW, dirtyRect.x + dirtyRect.w + pad) - expanded.x;
+          expanded.h = Math.min(spreadH, dirtyRect.y + dirtyRect.h + pad) - expanded.y;
+          sCtx.clearRect(expanded.x, expanded.y, expanded.w, expanded.h);
+          renderDirect(sCtx, expanded);
+          drawCanvasWithWhiteBorderRect(targetCtx, src, 0, wbR, dirtyRect);
+        } else {
+          sCtx.clearRect(0, 0, spreadW, spreadH);
+          renderDirect(sCtx, null);
+          drawCanvasWithWhiteBorder(targetCtx, src, 0, wbR);
+        }
       } else {
-        renderDirect(targetCtx);
+        renderDirect(targetCtx, dirtyRect);
       }
     }
 
     function renderStage() {
       if (!state.project) return;
-      const { cw, ch } = syncStageBackingStore(false);
+      const { cw, ch, changed: backingChanged } = syncStageBackingStore(false);
       const preset = getPreset();
       const layout = getActiveLayout();
       const spreadW = Math.max(1, ...layout.slots.map(s => s.offsetX + s.w));
       const spreadH = Math.max(1, ...layout.slots.map(s => s.h));
+
+      // Ultra-fast dirty-rectangle partial redraw during active freehand strokes
+      const canPartial = !!(
+        activeStroke &&
+        !backingChanged &&
+        !activeStroke._needsFullRender &&
+        strokeRenderCache &&
+        strokeRenderCache.layerId === activeStroke.layerKey &&
+        !activeStroke.isFillPen &&
+        !activeStroke.isBubblePen &&
+        !activeStroke.isStraightLine
+      );
+      if (canPartial) {
+        const d = activeStroke._dirty;
+        if (!d) {
+          drawHoverCursor(stageCtx);
+          return;
+        }
+        activeStroke._dirty = null;
+        const pad = Math.ceil(Math.max(12, 8 / Math.max(0.1, state.view.scale)) + (activeStroke.isFuchi ? (activeStroke.fuchiBorder || 4) + 6 : 0));
+        const dx = Math.max(0, Math.floor(d.minX - pad));
+        const dy = Math.max(0, Math.floor(d.minY - pad));
+        const ex = Math.min(spreadW, Math.ceil(d.maxX + pad));
+        const ey = Math.min(spreadH, Math.ceil(d.maxY + pad));
+        const dw = ex - dx, dh = ey - dy;
+        if (dw <= 0 || dh <= 0) return;
+        const dirtyRect = { x: dx, y: dy, w: dw, h: dh };
+
+        applyWandMaskToPreview(activeStroke, dirtyRect);
+
+        stageCtx.save();
+        stageCtx.translate(state.view.x, state.view.y);
+        stageCtx.rotate(state.view.rotation);
+        stageCtx.scale((state.view.flipX ? -1 : 1) * state.view.scale, state.view.scale);
+        stageCtx.translate(-layout.totalW / 2, -layout.totalH / 2);
+
+        stageCtx.beginPath();
+        stageCtx.rect(dx, dy, dw, dh);
+        stageCtx.clip();
+
+        stageCtx.drawImage(strokeRenderCache.belowCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
+        const activeDef = getLayerDef(activeStroke.layerKey);
+        if (activeDef && isLayerEffectivelyVisible(activeDef.id)) {
+          stageCtx.save();
+          stageCtx.globalAlpha = activeDef.opacity;
+          drawDrawableLayerWithActiveStroke(stageCtx, activeDef, layout, preset, spreadW, spreadH, dirtyRect);
+          stageCtx.restore();
+        }
+        stageCtx.drawImage(strokeRenderCache.aboveCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
+        if (state.wandSelection && state.wandSelection.overlayCanvas) {
+          blitSubRect(stageCtx, state.wandSelection.overlayCanvas, 0, dx, dy, dw, dh);
+        }
+        if (state.snapMode !== 'off') drawSnapGuides(stageCtx, layout);
+        if (state.tools.tone.pattern === 'focus') drawToneFocusGuide(stageCtx, layout);
+        stageCtx.restore();
+        drawHoverCursor(stageCtx);
+        return;
+      }
 
       stageCtx.fillStyle = '#121216';
       stageCtx.fillRect(0, 0, cw, ch);
@@ -4031,6 +4177,8 @@
       stageCtx.fillRect(shadowOff, shadowOff, layout.totalW, layout.totalH);
 
       if (activeStroke && strokeRenderCache && strokeRenderCache.layerId === activeStroke.layerKey) {
+        activeStroke._needsFullRender = false;
+        activeStroke._dirty = null;
         applyWandMaskToPreview(activeStroke);
         stageCtx.drawImage(strokeRenderCache.belowCanvas, 0, 0);
 
@@ -4038,7 +4186,7 @@
         if (activeDef && isLayerEffectivelyVisible(activeDef.id)) {
           stageCtx.save();
           stageCtx.globalAlpha = activeDef.opacity;
-          drawDrawableLayerWithActiveStroke(stageCtx, activeDef, layout, preset, spreadW, spreadH);
+          drawDrawableLayerWithActiveStroke(stageCtx, activeDef, layout, preset, spreadW, spreadH, null);
           stageCtx.restore();
         }
 
@@ -4409,32 +4557,39 @@
       return _maskEraseScratch;
     }
 
-    function applyWandMaskToPreview(stroke) {
+    function applyWandMaskToPreview(stroke, clipR = null) {
       if (!stroke || !stroke.hasWandMask || !stroke.maskDirty || !stroke.previewCanvas || !state.wandSelection) return;
       const pCtx = stroke.previewCanvas.getContext('2d');
       pCtx.save();
       pCtx.globalCompositeOperation = 'destination-in';
       pCtx.globalAlpha = 1;
-      pCtx.drawImage(state.wandSelection.maskCanvas, 0, 0);
+      if (clipR) blitSubRect(pCtx, state.wandSelection.maskCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+      else pCtx.drawImage(state.wandSelection.maskCanvas, 0, 0);
       pCtx.restore();
       stroke.maskDirty = false;
     }
 
-    function drawFuchiComposite(targetCtx, stroke, offsetX = 0) {
+    function drawFuchiComposite(targetCtx, stroke, offsetX = 0, clipR = null) {
       if (!stroke || !stroke.outerCanvas || !stroke.innerCanvas) return;
       const w = stroke.outerCanvas.width, h = stroke.outerCanvas.height, op = stroke.opacity ?? 1.0;
       const useWandMask = !!(stroke.hasWandMask && state.wandSelection && state.wandSelection.maskCanvas);
+      const sx = clipR ? Math.max(0, Math.floor(clipR.x + offsetX)) : 0;
+      const sy = clipR ? Math.max(0, Math.floor(clipR.y)) : 0;
+      const sw = clipR ? Math.min(w, Math.ceil(clipR.x + clipR.w + offsetX)) - sx : w;
+      const sh = clipR ? Math.min(h, Math.ceil(clipR.y + clipR.h)) - sy : h;
+      if (sw <= 0 || sh <= 0) return;
       if (stroke.fuchiTransparent || op < 0.999 || useWandMask) {
         const scratch = getFuchiScratchCanvas(w, h), sCtx = scratch.getContext('2d');
-        sCtx.clearRect(0, 0, w, h);
-        sCtx.globalCompositeOperation = 'source-over'; sCtx.globalAlpha = 1; sCtx.drawImage(stroke.outerCanvas, 0, 0);
-        sCtx.globalCompositeOperation = stroke.fuchiTransparent ? 'destination-out' : 'source-over'; sCtx.drawImage(stroke.innerCanvas, 0, 0);
-        if (useWandMask) { sCtx.globalCompositeOperation = 'destination-in'; sCtx.drawImage(state.wandSelection.maskCanvas, 0, 0); }
+        sCtx.clearRect(sx, sy, sw, sh);
+        sCtx.globalCompositeOperation = 'source-over'; sCtx.globalAlpha = 1; sCtx.drawImage(stroke.outerCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+        sCtx.globalCompositeOperation = stroke.fuchiTransparent ? 'destination-out' : 'source-over'; sCtx.drawImage(stroke.innerCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+        if (useWandMask) { sCtx.globalCompositeOperation = 'destination-in'; sCtx.drawImage(state.wandSelection.maskCanvas, sx, sy, sw, sh, sx, sy, sw, sh); }
         sCtx.globalCompositeOperation = 'source-over';
-        targetCtx.save(); targetCtx.globalAlpha = op; targetCtx.drawImage(scratch, -offsetX, 0); targetCtx.restore();
+        targetCtx.save(); targetCtx.globalAlpha = op; targetCtx.drawImage(scratch, sx, sy, sw, sh, sx - offsetX, sy, sw, sh); targetCtx.restore();
       } else {
         targetCtx.save(); targetCtx.globalAlpha = 1;
-        targetCtx.drawImage(stroke.outerCanvas, -offsetX, 0); targetCtx.drawImage(stroke.innerCanvas, -offsetX, 0);
+        targetCtx.drawImage(stroke.outerCanvas, sx, sy, sw, sh, sx - offsetX, sy, sw, sh);
+        targetCtx.drawImage(stroke.innerCanvas, sx, sy, sw, sh, sx - offsetX, sy, sw, sh);
         targetCtx.restore();
       }
     }
@@ -4650,9 +4805,29 @@
       ctx.restore();
     }
 
+    function markActiveStrokeDirty(p1, p2, w1, w2) {
+      if (!activeStroke) return;
+      const extra = activeStroke.isFuchi ? (activeStroke.fuchiBorder || 4) + 6 : (activeStroke.isAirbrush ? 8 : 4);
+      const r = Math.max(w1 || 1, w2 || 1) * 0.5 + extra;
+      const minX = Math.min(p1.x, p2.x) - r;
+      const minY = Math.min(p1.y, p2.y) - r;
+      const maxX = Math.max(p1.x, p2.x) + r;
+      const maxY = Math.max(p1.y, p2.y) + r;
+      const d = activeStroke._dirty;
+      if (!d) {
+        activeStroke._dirty = { minX, minY, maxX, maxY };
+      } else {
+        if (minX < d.minX) d.minX = minX;
+        if (minY < d.minY) d.minY = minY;
+        if (maxX > d.maxX) d.maxX = maxX;
+        if (maxY > d.maxY) d.maxY = maxY;
+      }
+    }
+
     function applyRasterSegment(p1, p2, pressure, now = performance.now(), overrideDyn = null) {
       if (!activeStroke) return;
       const layout = getActiveLayout(), dyn = overrideDyn || computeStrokeDynamics(activeStroke, p1, p2, pressure, now);
+      markActiveStrokeDirty(p1, p2, dyn.w1, dyn.w2);
 
 
 if (activeStroke.isTone && activeStroke.previewCanvas) {
@@ -9163,8 +9338,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     const activePointers = new Map();
     let gestureState = null, lastPenActiveTime = 0;
 
-    function getCanvasPos(ev) {
-      const rect = stageCanvas.getBoundingClientRect();
+    function getCanvasPos(ev, forceRect = false) {
+      const rect = getStageRect(forceRect);
       let x = ev.clientX - rect.left;
       let y = ev.clientY - rect.top;
       if (ev.pointerType === 'pen') {
@@ -9726,6 +9901,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         color: tool === 'draft' ? state.tools.draft.color : (penPreset === 'white' ? '#ffffff' : state.tools.pen.color),
         opacity: strokeOpacity, pointerType: ev.pointerType || 'mouse',
         lastTime: now, lastWidth: null, lastPressure: initPressure, lastSpeed: 0, distanceAcc: 0,
+        _needsFullRender: true, _dirty: null,
         startPt: initWorldPt, smoothPt: initWorldPt, lastMidPt: initWorldPt, lastCtrlPt: initWorldPt, lastPt: initWorldPt
       };
 
@@ -10498,7 +10674,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       const pos = getCanvasPos(ev), factor = ev.deltaY < 0 ? 1.1 : 0.9, prevScale = state.view.scale;
       const nextScale = Math.max(0.1, Math.min(5.0, prevScale * factor)), ratio = nextScale / prevScale;
       state.view.x = pos.x - (pos.x - state.view.x) * ratio; state.view.y = pos.y - (pos.y - state.view.y) * ratio;
-      state.view.scale = nextScale; updateViewportHUD(); requestRender();
+      state.view.scale = nextScale; if (activeStroke) activeStroke._needsFullRender = true; updateViewportHUD(); requestRender();
     }, { passive: false });
 
     /* =========================================================================
@@ -10564,7 +10740,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       const badge = $('#hud-layer-badge');
       if (lm && isPanelsDef(lm)) {
         badge.textContent = '📐 レイヤー: コマ枠（▲▼で順序移動可）';
-        badge.className = 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/90 border border-amber-400/60 text-[11px] font-semibold text-amber-200 backdrop-blur-sm shadow';
+        badge.className = 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow';
       } else if (lm && isFolderDef(lm)) {
         const kidsCount = getFolderChildren(lm.id).length;
         const tags = [`${kidsCount}枚`];
@@ -10572,7 +10748,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (lm.blendMode && lm.blendMode !== 'pass-through') tags.push(getBlendModeLabel(lm.blendMode));
         if (lm.clipping) tags.push('クリップ');
         badge.textContent = `📁 フォルダ: ${lm.label} [${tags.join('・')}]`;
-        badge.className = 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/90 border border-amber-500/50 text-[11px] font-semibold text-amber-200 backdrop-blur-sm shadow';
+        badge.className = 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-500/50 text-[11px] font-semibold text-amber-200 shadow';
       } else {
         const parent = getParentFolderDef(lm);
         const abovePanels = isItemAbovePanels(lm);
@@ -10585,8 +10761,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         const pathLabel = parent ? `📁${parent.label} / ${lm ? lm.label : ''}` : (lm ? lm.label : '');
         badge.textContent = `${abovePanels ? '✨ ' : ''}レイヤー: ${pathLabel}${tags.length ? ` [${tags.join('・')}]` : ''}`;
         badge.className = abovePanels
-          ? 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/90 border border-amber-400/60 text-[11px] font-semibold text-amber-200 backdrop-blur-sm shadow'
-          : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/90 border border-sky-500/40 text-[11px] font-semibold text-sky-200 backdrop-blur-sm shadow';
+          ? 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow'
+          : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-sky-500/40 text-[11px] font-semibold text-sky-200 shadow';
       }
     }
 
