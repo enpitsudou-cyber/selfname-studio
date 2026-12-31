@@ -448,6 +448,7 @@
             <button type="button" data-pgsize="sm" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">小</button>
           </div>
         </div>
+        <div id="pages-spread-status" class="px-2 py-1.5 rounded-xl bg-[#191920] border border-[#34343e] flex items-center justify-between gap-1.5 text-[10px]"></div>
         <div id="page-list" class="space-y-2.5"></div>
       </div>
 
@@ -6774,22 +6775,48 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       requestRender();
     }
 
-    /* ----- Panel Creation (ドラッグで新規コマ追加・ガイド／他コマ自動吸着) ----- */
+    /* ----- Panel Creation (ドラッグで新規コマ追加・見開き2Pまたぎ自動分割＆ガイド吸着) ----- */
+    function getWorldPanelSnapCandidates(layout, axis, preset = getPreset()) {
+      const vals = [];
+      for (const slot of (layout.slots || [])) {
+        const pg = state.project?.pages[slot.pageIdx];
+        if (!pg) continue;
+        const cands = getPanelSnapCandidates(pg, null, axis, preset);
+        if (axis === 'x') {
+          for (const v of cands) vals.push(v + slot.offsetX);
+        } else {
+          for (const v of cands) vals.push(v);
+        }
+      }
+      return vals;
+    }
+
+    function ensurePanelsVisibleOnPage(page) {
+      if (!page) return false;
+      const pDef = getPanelsLayerDef(state.project, page);
+      if (pDef && (!pDef.visible || (pDef.opacity ?? 1) < 0.05)) {
+        pDef.visible = true;
+        if ((pDef.opacity ?? 1) < 0.05) pDef.opacity = 1.0;
+        return true;
+      }
+      return false;
+    }
+
     function computePanelCreateRect(drag) {
-      const page = state.project?.pages[drag.pageIdx];
+      const layout = getActiveLayout();
       const preset = getPreset();
       const snapEnabled = state.tools.panel.snapGuide !== false;
       const snapThresh = 10 / Math.max(0.18, state.view.scale);
       const snapGuides = [];
 
-      let sx = drag.startX;
+      let sx = drag.startWorldX;
       let sy = drag.startY;
-      let ex = drag.curX;
+      let ex = drag.curWorldX;
       let ey = drag.curY;
 
-      if (snapEnabled && page) {
-        const xCands = getPanelSnapCandidates(page, null, 'x', preset);
-        const yCands = getPanelSnapCandidates(page, null, 'y', preset);
+      if (snapEnabled && state.project) {
+        const xCands = getWorldPanelSnapCandidates(layout, 'x', preset);
+        const yCands = getWorldPanelSnapCandidates(layout, 'y', preset);
         if (drag.startSnappedX) snapGuides.push({ axis: 'x', val: sx });
         if (drag.startSnappedY) snapGuides.push({ axis: 'y', val: sy });
         const snapX = snapPanelCoordValue(ex, xCands, snapThresh);
@@ -6815,14 +6842,17 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         x2 = sx + dx; y2 = sy + dy;
       }
 
-      const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
-      const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
-      return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, snapGuides };
+      const minX = Math.max(0, Math.min(layout.totalW, Math.min(x1, x2)));
+      const maxX = Math.max(0, Math.min(layout.totalW, Math.max(x1, x2)));
+      const minY = Math.max(0, Math.min(layout.totalH, Math.min(y1, y2)));
+      const maxY = Math.max(0, Math.min(layout.totalH, Math.max(y1, y2)));
+      const isSpreadSpan = layout.slots.length === 2 && minX < preset.canvasW - 8 && maxX > preset.canvasW + 8;
+      return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, isSpreadSpan, snapGuides };
     }
 
     function drawPanelCreatePreview(ctx, drag) {
       if (!drag) return;
-      const preset = getPreset();
+      const layout = getActiveLayout();
       const invScale = 1 / Math.max(0.18, state.view.scale);
       const rect = computePanelCreateRect(drag);
 
@@ -6836,27 +6866,29 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         ctx.beginPath();
         for (const g of rect.snapGuides) {
           if (g.axis === 'x') {
-            ctx.moveTo(g.val + drag.offsetX, 0);
-            ctx.lineTo(g.val + drag.offsetX, preset.canvasH);
+            ctx.moveTo(g.val, 0);
+            ctx.lineTo(g.val, layout.totalH);
           } else {
-            ctx.moveTo(drag.offsetX, g.val);
-            ctx.lineTo(drag.offsetX + preset.canvasW, g.val);
+            ctx.moveTo(0, g.val);
+            ctx.lineTo(layout.totalW, g.val);
           }
         }
         ctx.stroke();
         ctx.restore();
       }
 
-      const bx = rect.minX + drag.offsetX;
+      const bx = rect.minX;
       const by = rect.minY;
-      ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+      const accentStroke = rect.isSpreadSpan ? '#f59e0b' : '#10b981';
+      const accentDash = rect.isSpreadSpan ? '#fcd34d' : '#6ee7b7';
+      ctx.fillStyle = rect.isSpreadSpan ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.16)';
       ctx.fillRect(bx, by, rect.w, rect.h);
 
-      ctx.strokeStyle = '#10b981';
+      ctx.strokeStyle = accentStroke;
       ctx.lineWidth = 4;
       ctx.strokeRect(bx, by, rect.w, rect.h);
 
-      ctx.strokeStyle = '#6ee7b7';
+      ctx.strokeStyle = accentDash;
       ctx.lineWidth = 1.8 * invScale;
       ctx.setLineDash([8 * invScale, 5 * invScale]);
       ctx.strokeRect(bx, by, rect.w, rect.h);
@@ -6864,14 +6896,16 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       const r = 4.5 * invScale;
       ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#059669';
+      ctx.strokeStyle = rect.isSpreadSpan ? '#d97706' : '#059669';
       ctx.lineWidth = 2 * invScale;
       for (const [cx, cy] of [[bx, by], [bx + rect.w, by], [bx + rect.w, by + rect.h], [bx, by + rect.h]]) {
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
 
       if (rect.w >= 4 || rect.h >= 4) {
-        const label = `新規コマ ${Math.round(rect.w)} × ${Math.round(rect.h)} px`;
+        const label = rect.isSpreadSpan
+          ? `📖 見開きコマ ${Math.round(rect.w)} × ${Math.round(rect.h)} px`
+          : `新規コマ ${Math.round(rect.w)} × ${Math.round(rect.h)} px`;
         const fontSize = Math.round(12 * invScale);
         ctx.font = `600 ${fontSize}px "Inter", "Noto Sans JP", sans-serif`;
         const tw = ctx.measureText(label).width;
@@ -6879,10 +6913,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const px = bx + rect.w * 0.5 - pw * 0.5;
         const py = by - ph - 10 * invScale;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.strokeStyle = '#10b981';
+        ctx.strokeStyle = accentStroke;
         ctx.lineWidth = 1.4 * invScale;
         ctx.beginPath(); ctx.rect(px, py, pw, ph); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#d1fae5';
+        ctx.fillStyle = rect.isSpreadSpan ? '#fef3c7' : '#d1fae5';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(label, px + pw * 0.5, py + ph * 0.5);
       }
@@ -6892,30 +6926,93 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
     function commitPanelCreate(drag) {
       if (!drag || !state.project) return;
-      const page = state.project.pages[drag.pageIdx];
-      if (!page) return;
+      const layout = getActiveLayout();
+      const preset = getPreset();
       const rect = computePanelCreateRect(drag);
       if (rect.w < 16 || rect.h < 16) {
         showToast('ドラッグしてコマの大きさを指定してください', 1400);
         return;
       }
+
+      if (rect.isSpreadSpan && layout.slots.length === 2) {
+        const leftSlot = layout.slots[0];
+        const rightSlot = layout.slots[1];
+        const leftPage = state.project.pages[leftSlot.pageIdx];
+        const rightPage = state.project.pages[rightSlot.pageIdx];
+        if (!leftPage || !rightPage) return;
+
+        pushUndo('見開きコマ追加');
+        ensurePanelsVisibleOnPage(leftPage);
+        ensurePanelsVisibleOnPage(rightPage);
+
+        const leftPnl = {
+          id: uid('pnl'),
+          openEdge: 'right',
+          points: [
+            { x: rect.minX, y: rect.minY },
+            { x: preset.canvasW, y: rect.minY },
+            { x: preset.canvasW, y: rect.maxY },
+            { x: rect.minX, y: rect.maxY }
+          ]
+        };
+        const rightEndX = Math.max(12, rect.maxX - rightSlot.offsetX);
+        const rightPnl = {
+          id: uid('pnl'),
+          openEdge: 'left',
+          points: [
+            { x: 0, y: rect.minY },
+            { x: rightEndX, y: rect.minY },
+            { x: rightEndX, y: rect.maxY },
+            { x: 0, y: rect.maxY }
+          ]
+        };
+        if (!Array.isArray(leftPage.panels)) leftPage.panels = [];
+        if (!Array.isArray(rightPage.panels)) rightPage.panels = [];
+        leftPage.panels.push(leftPnl);
+        rightPage.panels.push(rightPnl);
+        leftPage.panelSplits = null;
+        rightPage.panelSplits = null;
+        selectedPanel = { pageIdx: leftSlot.pageIdx, panelId: leftPnl.id };
+
+        syncPanelsVisibleForCurrentPage();
+        renderLayersPanel();
+        renderPagesPanel();
+        scheduleSaveAndThumbs([leftSlot.pageIdx, rightSlot.pageIdx]);
+        requestRender();
+        showToast(`P${rightSlot.pageIdx + 1}-P${leftSlot.pageIdx + 1} に見開きコマを追加しました`, 1600);
+        return;
+      }
+
+      const cx = (rect.minX + rect.maxX) * 0.5;
+      const targetSlot = layout.slots.find(s => cx >= s.offsetX && cx <= s.offsetX + s.w) || layout.slots[0];
+      if (!targetSlot) return;
+      const page = state.project.pages[targetSlot.pageIdx];
+      if (!page) return;
+      const localMinX = Math.max(0, rect.minX - targetSlot.offsetX);
+      const localMaxX = Math.min(targetSlot.w, rect.maxX - targetSlot.offsetX);
+      if (localMaxX - localMinX < 16) return;
+
       pushUndo('コマ追加');
+      ensurePanelsVisibleOnPage(page);
       const newPnl = {
         id: uid('pnl'),
         points: [
-          { x: rect.minX, y: rect.minY },
-          { x: rect.maxX, y: rect.minY },
-          { x: rect.maxX, y: rect.maxY },
-          { x: rect.minX, y: rect.maxY }
+          { x: localMinX, y: rect.minY },
+          { x: localMaxX, y: rect.minY },
+          { x: localMaxX, y: rect.maxY },
+          { x: localMinX, y: rect.maxY }
         ]
       };
       if (!Array.isArray(page.panels)) page.panels = [];
       page.panels.push(newPnl);
       page.panelSplits = null;
-      selectedPanel = { pageIdx: drag.pageIdx, panelId: newPnl.id };
-      scheduleSaveAndThumbs([drag.pageIdx]);
+      selectedPanel = { pageIdx: targetSlot.pageIdx, panelId: newPnl.id };
+      syncPanelsVisibleForCurrentPage();
+      renderLayersPanel();
+      renderPagesPanel();
+      scheduleSaveAndThumbs([targetSlot.pageIdx]);
       requestRender();
-      showToast(`新しいコマを追加しました（${Math.round(rect.w)}×${Math.round(rect.h)}px）`, 1400);
+      showToast(`P${targetSlot.pageIdx + 1} に新しいコマを追加しました（${Math.round(localMaxX - localMinX)}×${Math.round(rect.h)}px）`, 1400);
     }
 
     function addQuickPresetPanel(kind = 'inset') {
@@ -7065,10 +7162,17 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       leftPage.panelMask = null;
       rightPage.panelMask = null;
 
+      const unhidLeft = ensurePanelsVisibleOnPage(leftPage);
+      const unhidRight = ensurePanelsVisibleOnPage(rightPage);
+      syncPanelsVisibleForCurrentPage();
+      markPagesDirty([leftIdx, rightIdx]);
       renderLayersPanel();
+      renderPagesPanel();
+      updateViewportHUD();
       scheduleSaveAndThumbs([leftIdx, rightIdx]);
       requestRender();
-      showToast(`P${rightIdx + 1}-P${leftIdx + 1} に「${actionLabel}」を作成しました（Ctrl+Zで戻せます）`, 2000);
+      const visNote = (unhidLeft || unhidRight) ? '・非表示だったコマ枠を自動ON' : '';
+      showToast(`P${rightIdx + 1}-P${leftIdx + 1} の両ページに「${actionLabel}」を作成しました（Ctrl+Zで戻せます${visNote}）`, 2200);
       return true;
     }
 
@@ -10184,27 +10288,23 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         }
         if (state.tools.panel.mode === 'add') {
           const layout = getActiveLayout();
-          const targetSlot = layout.slots.find(s => wPt.x >= s.offsetX && wPt.x <= s.offsetX + s.w) || layout.slots[0];
-          if (!targetSlot) return;
-          const page = state.project.pages[targetSlot.pageIdx];
+          if (!layout.slots.length) return;
           const preset = getPreset();
-          let sx = wPt.x - targetSlot.offsetX;
-          let sy = wPt.y;
+          let sx = Math.max(0, Math.min(layout.totalW, wPt.x));
+          let sy = Math.max(0, Math.min(layout.totalH, wPt.y));
           let startSnappedX = false, startSnappedY = false;
-          if (state.tools.panel.snapGuide !== false && page) {
+          if (state.tools.panel.snapGuide !== false) {
             const thresh = 10 / Math.max(0.18, state.view.scale);
-            const sX = snapPanelCoordValue(sx, getPanelSnapCandidates(page, null, 'x', preset), thresh);
+            const sX = snapPanelCoordValue(sx, getWorldPanelSnapCandidates(layout, 'x', preset), thresh);
             if (sX.snapped) { sx = sX.value; startSnappedX = true; }
-            const sY = snapPanelCoordValue(sy, getPanelSnapCandidates(page, null, 'y', preset), thresh);
+            const sY = snapPanelCoordValue(sy, getWorldPanelSnapCandidates(layout, 'y', preset), thresh);
             if (sY.snapped) { sy = sY.value; startSnappedY = true; }
           }
           panelCreateDrag = {
             pointerId: ev.pointerId,
-            pageIdx: targetSlot.pageIdx,
-            offsetX: targetSlot.offsetX,
-            startX: sx,
+            startWorldX: sx,
             startY: sy,
-            curX: sx,
+            curWorldX: sx,
             curY: sy,
             startSnappedX,
             startSnappedY,
@@ -10742,7 +10842,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         return;
       }
       if (panelCreateDrag && panelCreateDrag.pointerId === ev.pointerId) {
-        panelCreateDrag.curX = wPt.x - panelCreateDrag.offsetX;
+        panelCreateDrag.curWorldX = wPt.x;
         panelCreateDrag.curY = wPt.y;
         panelCreateDrag.shiftKey = ev.shiftKey;
         panelCreateDrag.altKey = ev.altKey;
@@ -15404,7 +15504,26 @@ stageCanvas.addEventListener('pointerleave', () => {
     function renderPagesPanel() {
       const list = $('#page-list'); if (!state.project) return;
       syncPageSizeButtons();
-      const total = state.project.pages.length, activeSlotIndices = new Set(getActiveLayout().slots.map(s => s.pageIdx));
+      const layout = getActiveLayout();
+      const total = state.project.pages.length, activeSlotIndices = new Set(layout.slots.map(s => s.pageIdx));
+      const statusBar = $('#pages-spread-status');
+      if (statusBar) {
+        const isSpreadShown = layout.slots.length === 2;
+        const isSpreadMode = state.viewMode !== 'single';
+        const statusLabel = isSpreadShown
+          ? `📖 見開き中: P${layout.slots[1].pageIdx + 1}(右) - P${layout.slots[0].pageIdx + 1}(左)`
+          : `📄 単ページ表示: P${state.currentPageIdx + 1}`;
+        statusBar.innerHTML = `
+          <span class="${isSpreadShown ? 'text-amber-200' : 'text-sky-200'} font-semibold truncate">${statusLabel}</span>
+          <div class="flex items-center gap-0.5 bg-[#121217] border border-[#34343e] rounded-lg p-0.5 shrink-0">
+            <button type="button" data-pgview="single" class="px-1.5 py-0.5 rounded text-[9px] transition ${!isSpreadMode ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'}">単P</button>
+            <button type="button" data-pgview="spread" class="px-1.5 py-0.5 rounded text-[9px] transition ${isSpreadMode ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'}">見開き</button>
+          </div>
+        `;
+        statusBar.querySelectorAll('[data-pgview]').forEach(btn => {
+          btn.onclick = () => setViewMode(btn.dataset.pgview);
+        });
+      }
       const mode = pageListThumbSize;
       const thumbMaxW = getPageListThumbMaxW();
       list.className = mode === 'md' ? 'grid grid-cols-2 gap-2' : 'space-y-2.5';
@@ -15415,21 +15534,27 @@ stageCanvas.addEventListener('pointerleave', () => {
         card.dataset.pageIdx = String(idx);
         card.draggable = total > 1;
         const borderCls = isCur
-          ? 'bg-[#2a3444] border-sky-400 shadow-md shadow-sky-950/40'
+          ? 'bg-[#263345] border-sky-400 ring-1 ring-sky-400/65 shadow-md shadow-sky-950/40'
           : isPartner
-            ? 'bg-[#242c38] border-sky-500/45'
+            ? 'bg-[#2b2936] border-amber-400/80 ring-1 ring-amber-400/45 shadow-sm'
             : 'bg-[#2b2b30] border-[#3f3f46] hover:border-[#555560]';
         const thumbUrl = renderPageThumbnailDataURL(pg, thumbMaxW);
         const roleBadgeCls = idx === 0 ? 'bg-amber-500/20 text-amber-200' : 'bg-[#1d1d23] text-slate-400';
+        const stateTagHtml = isCur
+          ? '<span class="text-[8px] px-1 py-0.2 rounded bg-sky-500/25 border border-sky-400/50 text-sky-200 font-bold shrink-0">編集中</span>'
+          : isPartner
+            ? '<span class="text-[8px] px-1 py-0.2 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200 font-bold shrink-0">見開き対</span>'
+            : '';
 
         if (mode === 'lg') {
           card.className = `flex flex-col gap-1.5 p-2 rounded-xl border cursor-pointer transition ${borderCls}`;
           card.innerHTML = `
             <div class="flex items-center justify-between gap-1">
-              <div class="flex items-center gap-1.5 min-w-0">
+              <div class="flex items-center gap-1 min-w-0">
                 ${total > 1 ? '<span class="pg-drag-handle text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing text-xs leading-none select-none shrink-0" title="ドラッグで並べ替え">⋮⋮</span>' : ''}
-                <span class="font-bold text-xs ${isCur ? 'text-sky-300' : 'text-slate-100'} shrink-0">P${idx + 1}</span>
+                <span class="font-bold text-xs ${isCur ? 'text-sky-300' : isPartner ? 'text-amber-200' : 'text-slate-100'} shrink-0">P${idx + 1}</span>
                 <span class="text-[9px] px-1.5 py-0.5 rounded truncate ${roleBadgeCls}">${getPageRoleLabel(idx, total)}</span>
+                ${stateTagHtml}
               </div>
               <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
                 <button class="pg-up px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300 disabled:opacity-30" ${idx === 0 ? 'disabled' : ''} title="前のページへ移動">▲</button>
@@ -15447,8 +15572,9 @@ stageCanvas.addEventListener('pointerleave', () => {
             <div class="flex items-center justify-between gap-0.5">
               <div class="flex items-center gap-1 min-w-0">
                 ${total > 1 ? '<span class="pg-drag-handle text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing text-[10px] leading-none select-none shrink-0" title="ドラッグで並べ替え">⋮⋮</span>' : ''}
-                <span class="font-bold text-[11px] ${isCur ? 'text-sky-300' : 'text-slate-100'} shrink-0">P${idx + 1}</span>
+                <span class="font-bold text-[11px] ${isCur ? 'text-sky-300' : isPartner ? 'text-amber-200' : 'text-slate-100'} shrink-0">P${idx + 1}</span>
                 <span class="text-[8px] px-1 py-0.2 rounded truncate ${roleBadgeCls}">${getPageRoleLabel(idx, total)}</span>
+                ${stateTagHtml}
               </div>
               <div class="flex items-center gap-0.5 shrink-0" onclick="event.stopPropagation()">
                 <button class="pg-up px-1 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[9px] text-slate-300 disabled:opacity-30" ${idx === 0 ? 'disabled' : ''} title="前へ">▲</button>
@@ -15470,8 +15596,9 @@ stageCanvas.addEventListener('pointerleave', () => {
             <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
               <div class="flex items-center justify-between gap-1">
                 <div class="flex items-center gap-1 min-w-0">
-                  <span class="font-bold text-xs ${isCur ? 'text-sky-300' : 'text-slate-200'}">P${idx + 1}</span>
+                  <span class="font-bold text-xs ${isCur ? 'text-sky-300' : isPartner ? 'text-amber-200' : 'text-slate-200'}">P${idx + 1}</span>
                   <span class="text-[9px] px-1.5 py-0.5 rounded ${roleBadgeCls}">${getPageRoleLabel(idx, total)}</span>
+                  ${stateTagHtml}
                 </div>
                 <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
                   <button class="pg-up px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] text-slate-300 disabled:opacity-30" ${idx === 0 ? 'disabled' : ''} title="前のページへ移動">▲</button>
@@ -18043,6 +18170,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (mode === 'overview') { $('#overview-overlay').classList.remove('hidden'); renderOverviewGrid(); }
       else { $('#overview-overlay').classList.add('hidden'); fitViewToStage(); }
       invalidateLayerPixelCache();
+      renderPagesPanel();
       renderLayersPanel();
       updateViewportHUD();
     }
