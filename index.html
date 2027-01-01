@@ -17,11 +17,64 @@
       font-family: 'Inter', 'Noto Sans JP', sans-serif;
       user-select: none; -webkit-user-select: none;
     }
-    /* Custom thin dark scrollbars */
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    /* Custom dark scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
     ::-webkit-scrollbar-track { background: #1c1c21; }
     ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 999px; }
     ::-webkit-scrollbar-thumb:hover { background: #52525b; }
+
+    /* Independent layer & page list layouts + wide touch/pen-friendly vertical scrollbar */
+    #tab-layers:not(.hidden),
+    #tab-pages:not(.hidden) {
+      display: flex;
+      flex-direction: column;
+    }
+    #layer-list-drawing,
+    #page-list-scroll {
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-gutter: stable;
+      scrollbar-width: auto;
+      scrollbar-color: #64748b #141419;
+    }
+    #layer-list-drawing::-webkit-scrollbar,
+    #page-list-scroll::-webkit-scrollbar {
+      width: 13px;
+    }
+    #layer-list-drawing::-webkit-scrollbar-track,
+    #page-list-scroll::-webkit-scrollbar-track {
+      background: #141419;
+      border-left: 1px solid #2b2b34;
+      border-radius: 8px;
+    }
+    #layer-list-drawing::-webkit-scrollbar-thumb,
+    #page-list-scroll::-webkit-scrollbar-thumb {
+      background: #52525b;
+      border-radius: 999px;
+      border: 2px solid #141419;
+      min-height: 44px;
+    }
+    #layer-list-drawing::-webkit-scrollbar-thumb:hover,
+    #page-list-scroll::-webkit-scrollbar-thumb:hover {
+      background: #38bdf8;
+    }
+    #layer-list-drawing::-webkit-scrollbar-thumb:active,
+    #page-list-scroll::-webkit-scrollbar-thumb:active {
+      background: #0ea5e9;
+    }
+    #layer-list-drawing.scrollbar-left,
+    #page-list-scroll.scrollbar-left {
+      direction: rtl;
+    }
+    #layer-list-drawing.scrollbar-left > *,
+    #page-list-scroll.scrollbar-left > * {
+      direction: ltr;
+    }
+    #layer-list-drawing.scrollbar-left::-webkit-scrollbar-track,
+    #page-list-scroll.scrollbar-left::-webkit-scrollbar-track {
+      border-left: none;
+      border-right: 1px solid #2b2b34;
+    }
 
     .tool-btn {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -431,25 +484,33 @@
         <button data-tab="layers" class="tab-btn active py-2.5 text-slate-400 hover:text-white transition">レイヤー</button>
       </div>
 
-      <!-- TAB 1: PAGES PANEL -->
-      <div id="tab-pages" class="hidden flex-1 overflow-y-auto p-2.5 space-y-2.5">
-        <div class="flex items-center justify-between gap-1.5">
-          <span class="text-[11px] font-semibold text-slate-400">ページ一覧</span>
-          <div class="flex items-center gap-1">
-            <button id="btn-add-1p" class="px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-[11px] text-slate-200 transition">+1P</button>
-            <button id="btn-add-2p" class="px-2 py-1 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-[11px] text-sky-200 font-semibold transition">+見開き2P</button>
+      <!-- TAB 1: PAGES PANEL (Fixed Top Controls + Independent Scrollable Page List) -->
+      <div id="tab-pages" class="hidden flex-1 min-h-0 overflow-hidden">
+        <!-- Fixed Top Page Controls -->
+        <div id="pages-top-dock" class="shrink-0 px-2.5 pt-2.5 pb-2 border-b border-[#34343c] bg-[#1c1c21] space-y-2">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[11px] font-semibold text-slate-400 truncate">ページ一覧</span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="btn-page-sb-side" class="px-1.5 py-0.5 rounded-md bg-[#26262e] hover:bg-[#353540] border border-[#3f3f46] text-[9px] text-slate-300 font-semibold transition" title="ページ一覧の縦スクロールバーを右側／左側へ切り替え">バー:右 ▶</button>
+              <button id="btn-add-1p" class="px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#383842] border border-[#3f3f46] text-[11px] text-slate-200 transition">+1P</button>
+              <button id="btn-add-2p" class="px-2 py-1 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-[11px] text-sky-200 font-semibold transition">+見開き2P</button>
+            </div>
           </div>
-        </div>
-        <div class="flex items-center justify-between gap-1.5">
-          <span class="text-[10px] text-slate-500 truncate">ドラッグ / ▲▼ で並替</span>
-          <div id="pg-thumb-size-group" class="flex items-center gap-0.5 bg-[#16161b] border border-[#3f3f46] rounded-lg p-0.5 text-[10px] shrink-0" title="ページ一覧の画像サイズを切替">
-            <button type="button" data-pgsize="lg" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">大</button>
-            <button type="button" data-pgsize="md" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">中(2列)</button>
-            <button type="button" data-pgsize="sm" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">小</button>
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="text-[10px] text-slate-500 truncate">ドラッグ / ▲▼ で並替</span>
+            <div id="pg-thumb-size-group" class="flex items-center gap-0.5 bg-[#16161b] border border-[#3f3f46] rounded-lg p-0.5 text-[10px] shrink-0" title="ページ一覧の画像サイズを切替">
+              <button type="button" data-pgsize="lg" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">大</button>
+              <button type="button" data-pgsize="md" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">中(2列)</button>
+              <button type="button" data-pgsize="sm" class="pg-size-btn px-2 py-0.5 rounded-md font-semibold transition">小</button>
+            </div>
           </div>
+          <div id="pages-spread-status" class="px-2 py-1.5 rounded-xl bg-[#191920] border border-[#34343e] flex items-center justify-between gap-1.5 text-[10px]"></div>
         </div>
-        <div id="pages-spread-status" class="px-2 py-1.5 rounded-xl bg-[#191920] border border-[#34343e] flex items-center justify-between gap-1.5 text-[10px]"></div>
-        <div id="page-list" class="space-y-2.5"></div>
+
+        <!-- Independent Scrollable Page List -->
+        <div id="page-list-scroll" class="flex-1 min-h-[100px] overflow-y-auto px-2 py-2 bg-[#17171c]">
+          <div id="page-list" class="space-y-2.5"></div>
+        </div>
       </div>
 
       <!-- TAB 2: SCRIPT & DIALOGUE PANEL -->
@@ -468,12 +529,13 @@
         </div>
       </div>
 
-      <!-- TAB 3: LAYERS & DISPLAY PANEL -->
-      <div id="tab-layers" class="flex-1 overflow-y-auto p-2.5 space-y-3">
-        <div>
+      <!-- TAB 3: LAYERS & DISPLAY PANEL (Fixed Top/Bottom Menus + Independent Scrollable Layer List) -->
+      <div id="tab-layers" class="flex-1 min-h-0 overflow-hidden">
+        <!-- Fixed Top Layer Controls -->
+        <div id="layers-top-dock" class="shrink-0 px-2.5 pt-2.5 pb-1.5 border-b border-[#34343c] bg-[#1c1c21] max-h-[46%] overflow-y-auto">
           <div class="flex items-center justify-between mb-1.5 gap-1">
-            <span class="text-[11px] font-semibold text-slate-400">レイヤー・コマ枠・フォルダ</span>
-            <span class="text-[9px] text-slate-500">枠より上に置くと枠またぎ可</span>
+            <span class="text-[11px] font-semibold text-slate-400 truncate">レイヤー・コマ枠・フォルダ</span>
+            <button type="button" id="btn-layer-sb-side" class="px-1.5 py-0.5 rounded-md bg-[#26262e] hover:bg-[#353540] border border-[#3f3f46] text-[9px] text-slate-300 font-semibold shrink-0 transition" title="レイヤー一覧の縦スクロールバーを右側／左側へ切り替え">バー:右</button>
           </div>
           <!-- Layer & Folder Action Toolbar -->
           <div class="grid grid-cols-2 gap-1.5 mb-2">
@@ -513,99 +575,105 @@
             </button>
           </div>
 
-          <div id="layer-scope-bar" class="mb-2 px-2 py-1.5 rounded-xl bg-[#191920] border border-[#34343e] space-y-1.5 text-[10px]"></div>
-
-          <div id="layer-list-drawing" class="space-y-2">
-            <!-- Dynamic drawing layer, panel frame, & folder cards -->
-          </div>
+          <div id="layer-scope-bar" class="mb-0.5 px-2 py-1.5 rounded-xl bg-[#191920] border border-[#34343e] space-y-1.5 text-[10px]"></div>
         </div>
 
-        <!-- Fixed Display Toggles -->
-        <div class="pt-2 border-t border-[#34343c] space-y-1.5">
-          <span class="block text-[11px] font-semibold text-slate-400">表示・ガイド設定</span>
-          <div class="grid grid-cols-2 gap-1.5 text-xs">
-            <label class="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
-              <input type="checkbox" id="chk-layer-paper" checked class="accent-sky-400" />
-              <span>用紙（白）</span>
-            </label>
-            <label class="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
-              <input type="checkbox" id="chk-layer-panels" checked class="accent-sky-400" />
-              <span>コマ枠</span>
-            </label>
-            <label class="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
-              <input type="checkbox" id="chk-layer-bubbles" checked class="accent-sky-400" />
-              <span>フキダシ</span>
-            </label>
-            <label class="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
-              <input type="checkbox" id="chk-layer-guides" checked class="accent-sky-400" />
-              <span>原稿ガイド</span>
-            </label>
-          </div>
+        <!-- Independent Scrollable Layer List -->
+        <div id="layer-list-drawing" class="flex-1 min-h-[100px] overflow-y-auto px-2 py-2 space-y-2 bg-[#17171c]">
+          <!-- Dynamic drawing layer, panel frame, & folder cards -->
+        </div>
 
-          <!-- Detailed Manga Manuscript Guide & Tombo Settings -->
-          <div id="guide-detail-panel" class="rounded-xl bg-[#232329] border border-[#3a3a44] p-2.5 space-y-2 text-[11px] transition">
-            <div class="flex items-center justify-between gap-1.5">
-              <div id="guide-spec-badge" class="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#18181d] border border-sky-500/25 text-[10px] text-sky-200/90 font-mono leading-snug">
-                同人B5｜仕上 182×257mm｜断切 3mm｜内枠 150×220mm
-              </div>
-              <button type="button" id="btn-edit-manuscript-spec" class="px-2 py-1 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-400/50 text-sky-200 font-semibold text-[10px] shrink-0 transition" title="現在のプロジェクトの仕上がりサイズ・基本枠サイズ・断ち切り幅を変更">⚙ サイズ変更</button>
-            </div>
-            <div class="grid grid-cols-2 gap-1.5 text-[11px]">
-              <label class="flex items-center gap-1.5 cursor-pointer select-none">
-                <input type="checkbox" id="chk-guide-tombo" checked class="accent-sky-400" />
-                <span>トンボ(角･中央)</span>
+        <!-- Fixed Collapsible Bottom Display & Guide Dock -->
+        <div id="layers-bottom-dock" class="shrink-0 border-t border-[#34343c] bg-[#1c1c21] px-2.5 py-2 space-y-1.5 max-h-[45%] overflow-y-auto">
+          <button type="button" id="btn-toggle-display-dock" class="w-full flex items-center justify-between text-[11px] font-semibold text-slate-300 hover:text-white transition" title="表示・ガイド設定を開閉してレイヤー一覧の表示領域を調整">
+            <span>表示・ガイド設定</span>
+            <span id="lbl-display-dock-state" class="text-[10px] text-slate-400">▾ 折畳む</span>
+          </button>
+          <div id="layers-display-body" class="space-y-1.5">
+            <div class="grid grid-cols-2 gap-1.5 text-xs">
+              <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
+                <input type="checkbox" id="chk-layer-paper" checked class="accent-sky-400" />
+                <span>用紙（白）</span>
               </label>
-              <label class="flex items-center gap-1.5 cursor-pointer select-none">
-                <input type="checkbox" id="chk-guide-bleed" checked class="accent-sky-400" />
-                <span>断ち切り(塗足)</span>
+              <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
+                <input type="checkbox" id="chk-layer-panels" checked class="accent-sky-400" />
+                <span>コマ枠</span>
               </label>
-              <label class="flex items-center gap-1.5 cursor-pointer select-none">
-                <input type="checkbox" id="chk-guide-trim" checked class="accent-sky-400" />
-                <span>仕上がり線</span>
+              <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
+                <input type="checkbox" id="chk-layer-bubbles" checked class="accent-sky-400" />
+                <span>フキダシ</span>
               </label>
-              <label class="flex items-center gap-1.5 cursor-pointer select-none">
-                <input type="checkbox" id="chk-guide-inner" checked class="accent-sky-400" />
-                <span>基本枠＋目盛り</span>
-              </label>
-              <label class="flex items-center gap-1.5 cursor-pointer select-none col-span-2">
-                <input type="checkbox" id="chk-guide-safe" checked class="accent-sky-400" />
-                <span>安全枠・ノド（綴じ側）目安</span>
+              <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#2b2b30] border border-[#3f3f46] cursor-pointer">
+                <input type="checkbox" id="chk-layer-guides" checked class="accent-sky-400" />
+                <span>原稿ガイド</span>
               </label>
             </div>
-            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#32323a]">
-              <span class="text-[10px] text-slate-400 shrink-0">見開き結合</span>
-              <div class="flex items-center gap-1 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46]">
-                <button type="button" data-spalign="trim" class="guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition" title="左右の仕上がり線同士を0mmで密着表示（クリスタ標準・見開き大ゴマ向け）">仕上がり密着(0mm)</button>
-                <button type="button" data-spalign="paper" class="guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition" title="単ページ原稿用紙の端同士をそのまま並べて表示">用紙並置</button>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#32323a]">
-              <span class="text-[10px] text-slate-400 shrink-0">断ち切り幅</span>
-              <div class="flex items-center gap-1 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46]">
-                <button type="button" data-bleed="auto" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">標準</button>
-                <button type="button" data-bleed="3" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">3mm</button>
-                <button type="button" data-bleed="5" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">5mm</button>
-              </div>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] text-slate-400 shrink-0">ガイド色</span>
-              <div class="flex items-center gap-1.5">
-                <button type="button" data-gcolor="#0ea5e9" class="guide-color-btn w-4 h-4 rounded-full bg-[#0ea5e9] border-2 border-white transition" title="水色（漫画原稿用紙）"></button>
-                <button type="button" data-gcolor="#10b981" class="guide-color-btn w-4 h-4 rounded-full bg-[#10b981] border border-slate-500 transition" title="グリーン"></button>
-                <button type="button" data-gcolor="#64748b" class="guide-color-btn w-4 h-4 rounded-full bg-[#64748b] border border-slate-400 transition" title="グレー（印刷トンボ風）"></button>
-                <button type="button" data-gcolor="#f43f5e" class="guide-color-btn w-4 h-4 rounded-full bg-[#f43f5e] border border-slate-500 transition" title="レッド"></button>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="text-[10px] text-slate-400 shrink-0">濃度</span>
-              <input id="rng-guide-opacity" type="range" min="15" max="100" value="75" class="flex-1" />
-              <span id="lbl-guide-opacity" class="font-mono text-[10px] text-slate-300 w-8 text-right">75%</span>
-            </div>
-          </div>
 
-          <p class="text-[10px] text-slate-500 leading-relaxed pt-1">
-            ※ コマ枠より上に配置したレイヤーは枠線をまたいで描画されます。画像や <b>.psd ファイル</b>のドラッグ＆ドロップ、Ctrl+V 貼り付けにも対応しています。
-          </p>
+            <!-- Detailed Manga Manuscript Guide & Tombo Settings -->
+            <div id="guide-detail-panel" class="rounded-xl bg-[#232329] border border-[#3a3a44] p-2.5 space-y-2 text-[11px] transition">
+              <div class="flex items-center justify-between gap-1.5">
+                <div id="guide-spec-badge" class="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#18181d] border border-sky-500/25 text-[10px] text-sky-200/90 font-mono leading-snug">
+                  同人B5｜仕上 182×257mm｜断切 3mm｜内枠 150×220mm
+                </div>
+                <button type="button" id="btn-edit-manuscript-spec" class="px-2 py-1 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-400/50 text-sky-200 font-semibold text-[10px] shrink-0 transition" title="現在のプロジェクトの仕上がりサイズ・基本枠サイズ・断ち切り幅を変更">⚙ サイズ変更</button>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input type="checkbox" id="chk-guide-tombo" checked class="accent-sky-400" />
+                  <span>トンボ(角･中央)</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input type="checkbox" id="chk-guide-bleed" checked class="accent-sky-400" />
+                  <span>断ち切り(塗足)</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input type="checkbox" id="chk-guide-trim" checked class="accent-sky-400" />
+                  <span>仕上がり線</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <input type="checkbox" id="chk-guide-inner" checked class="accent-sky-400" />
+                  <span>基本枠＋目盛り</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none col-span-2">
+                  <input type="checkbox" id="chk-guide-safe" checked class="accent-sky-400" />
+                  <span>安全枠・ノド（綴じ側）目安</span>
+                </label>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#32323a]">
+                <span class="text-[10px] text-slate-400 shrink-0">見開き結合</span>
+                <div class="flex items-center gap-1 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46]">
+                  <button type="button" data-spalign="trim" class="guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition" title="左右の仕上がり線同士を0mmで密着表示（クリスタ標準・見開き大ゴマ向け）">仕上がり密着(0mm)</button>
+                  <button type="button" data-spalign="paper" class="guide-spalign-btn px-1.5 py-0.5 rounded text-[10px] transition" title="単ページ原稿用紙の端同士をそのまま並べて表示">用紙並置</button>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-[#32323a]">
+                <span class="text-[10px] text-slate-400 shrink-0">断ち切り幅</span>
+                <div class="flex items-center gap-1 bg-[#18181d] rounded-lg p-0.5 border border-[#3f3f46]">
+                  <button type="button" data-bleed="auto" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">標準</button>
+                  <button type="button" data-bleed="3" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">3mm</button>
+                  <button type="button" data-bleed="5" class="guide-bleed-btn px-1.5 py-0.5 rounded text-[10px] transition">5mm</button>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] text-slate-400 shrink-0">ガイド色</span>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" data-gcolor="#0ea5e9" class="guide-color-btn w-4 h-4 rounded-full bg-[#0ea5e9] border-2 border-white transition" title="水色（漫画原稿用紙）"></button>
+                  <button type="button" data-gcolor="#10b981" class="guide-color-btn w-4 h-4 rounded-full bg-[#10b981] border border-slate-500 transition" title="グリーン"></button>
+                  <button type="button" data-gcolor="#64748b" class="guide-color-btn w-4 h-4 rounded-full bg-[#64748b] border border-slate-400 transition" title="グレー（印刷トンボ風）"></button>
+                  <button type="button" data-gcolor="#f43f5e" class="guide-color-btn w-4 h-4 rounded-full bg-[#f43f5e] border border-slate-500 transition" title="レッド"></button>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] text-slate-400 shrink-0">濃度</span>
+                <input id="rng-guide-opacity" type="range" min="15" max="100" value="75" class="flex-1" />
+                <span id="lbl-guide-opacity" class="font-mono text-[10px] text-slate-300 w-8 text-right">75%</span>
+              </div>
+            </div>
+
+            <p class="text-[10px] text-slate-500 leading-relaxed pt-0.5">
+              ※ コマ枠より上に配置したレイヤーは枠線をまたいで描画されます。画像や <b>.psd ファイル</b>のドラッグ＆ドロップ、Ctrl+V 貼り付けにも対応しています。
+            </p>
+          </div>
         </div>
       </div>
     </aside>
@@ -1712,10 +1780,10 @@
 
     // Built-in default stack: コマ枠 sits at top initially; moving any layer above it enables drawing across panel borders!
     const DEFAULT_LAYER_DEFS = [
-      { id: 'panels', type: 'panels', parentId: null, label: 'コマ枠',        accent: '#f59e0b', visible: true, opacity: 1.0,  blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true },
-      { id: 'pen',    type: 'layer',  parentId: null, label: 'ペン入れ',      accent: '#f8fafc', visible: true, opacity: 1.0,  blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true },
-      { id: 'draft',  type: 'layer',  parentId: null, label: '下描き（水色）', accent: '#38bdf8', visible: true, opacity: 0.85, blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true },
-      { id: 'tone',   type: 'layer',  parentId: null, label: 'トーン／グレー', accent: '#a78bfa', visible: true, opacity: 1.0,  blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true }
+      { id: 'panels', type: 'panels', parentId: null, label: 'コマ枠',        accent: '#f59e0b', visible: true, locked: false, opacity: 1.0,  blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true },
+      { id: 'pen',    type: 'layer',  parentId: null, label: 'ペン入れ',      accent: '#f8fafc', visible: true, locked: false, opacity: 1.0,  blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true },
+      { id: 'draft',  type: 'layer',  parentId: null, label: '下描き（水色）', accent: '#38bdf8', visible: true, locked: false, opacity: 0.85, blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true },
+      { id: 'tone',   type: 'layer',  parentId: null, label: 'トーン／グレー', accent: '#a78bfa', visible: true, locked: false, opacity: 1.0,  blendMode: 'source-over', clipping: false, whiteBorder: false, whiteBorderWidth: 6, builtin: true }
     ];
 
     const CUSTOM_LAYER_COLORS = ['#34d399', '#fbbf24', '#fb7185', '#c084fc', '#60a5fa', '#f97316'];
@@ -2087,6 +2155,7 @@
           item.blendMode = 'source-over';
           item.whiteBorder = false;
           item.spreadSpan = false;
+          item.locked = !!item.locked;
           cleaned.push(item);
         } else if (item.type === 'folder') {
           item.parentId = null;
@@ -2098,6 +2167,7 @@
           if (!item.accent) item.accent = '#f59e0b';
           item.whiteBorder = false;
           item.spreadSpan = false;
+          item.locked = !!item.locked;
           item.builtin = false;
           folderIds.add(item.id);
           cleaned.push(item);
@@ -2110,6 +2180,7 @@
           if (typeof item.whiteBorder !== 'boolean') item.whiteBorder = false;
           if (typeof item.whiteBorderWidth !== 'number' || item.whiteBorderWidth < 2) item.whiteBorderWidth = 6;
           item.spreadSpan = !!item.spreadSpan;
+          item.locked = !!item.locked;
           cleaned.push(item);
         }
       }
@@ -2278,6 +2349,7 @@
       if (!curDef || !partner) return [pageIdx];
       partner.def.label = curDef.label;
       partner.def.visible = curDef.visible;
+      partner.def.locked = !!curDef.locked;
       partner.def.opacity = curDef.opacity;
       partner.def.blendMode = curDef.blendMode;
       partner.def.whiteBorder = curDef.whiteBorder;
@@ -2304,6 +2376,55 @@
       if (!def || !def.visible) return false;
       const parent = getParentFolderDef(def, proj, page);
       if (parent && !parent.visible) return false;
+      return true;
+    }
+
+    function isLayerEffectivelyLocked(layerId, proj = state.project, page = null) {
+      const def = getLayerDef(layerId, proj, page);
+      if (!def) return false;
+      if (def.locked) return true;
+      const parent = getParentFolderDef(def, proj, page);
+      return !!(parent && parent.locked);
+    }
+
+    function getLayerLockReason(layerId, proj = state.project, page = null) {
+      const def = getLayerDef(layerId, proj, page);
+      if (!def) return null;
+      if (def.locked) {
+        return { kind: isFolderDef(def) ? 'folder' : (isPanelsDef(def) ? 'panels' : 'layer'), label: def.label || '' };
+      }
+      const parent = getParentFolderDef(def, proj, page);
+      if (parent && parent.locked) {
+        return { kind: 'parent', label: parent.label || 'フォルダ' };
+      }
+      return null;
+    }
+
+    function notifyLayerLocked(layerId, actionLabel = '編集', proj = state.project, page = null) {
+      const reason = getLayerLockReason(layerId, proj, page);
+      if (!reason) return false;
+      if (reason.kind === 'parent') {
+        showToast(`🔒 親フォルダ「${reason.label}」がロックされているため${actionLabel}できません（🔒で解除）`, 2200);
+      } else if (reason.kind === 'panels') {
+        showToast(`🔒 コマ枠がロックされているため${actionLabel}できません（レイヤーの🔒で解除）`, 2200);
+      } else if (reason.kind === 'folder') {
+        showToast(`🔒 フォルダ「${reason.label}」がロックされているため${actionLabel}できません（🔒で解除）`, 2200);
+      } else {
+        showToast(`🔒 レイヤー「${reason.label}」がロックされているため${actionLabel}できません（🔒で解除）`, 2200);
+      }
+      return true;
+    }
+
+    function isPanelsEffectivelyLocked(proj = state.project, page = null) {
+      const pDef = getPanelsLayerDef(proj, page);
+      return !!(pDef && pDef.locked);
+    }
+
+    function guardPanelsUnlocked(actionLabel = 'コマ枠の編集', page = null) {
+      if (isPanelsEffectivelyLocked(state.project, page)) {
+        showToast(`🔒 コマ枠がロックされているため${actionLabel}できません（レイヤーの🔒で解除）`, 2200);
+        return false;
+      }
       return true;
     }
 
@@ -2364,6 +2485,10 @@
             : `フォルダ「${def.label}」には直接${actionLabel}できません。「+ レイヤー」で中に追加してください`,
           2200
         );
+        return null;
+      }
+      if (isLayerEffectivelyLocked(def.id)) {
+        notifyLayerLocked(def.id, actionLabel);
         return null;
       }
       return def.id;
@@ -4658,7 +4783,7 @@
         }
         const isFillPenErase = strokeForThisSlot && activeStroke.isFillPen && activeStroke.fillPenMode === 'erase' && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id;
         const maskEraseThis = (strokeForThisSlot && activeStroke.isMaskedEraser && activeStroke.previewCanvas &&
-          (activeStroke.eraserScope === 'all' || activeStroke.layerKey === lyr.id)) || isFillPenErase;
+          ((activeStroke.eraserScope === 'all' && !isLayerEffectivelyLocked(lyr.id, state.project, page)) || activeStroke.layerKey === lyr.id)) || isFillPenErase;
         if (maskEraseThis) {
           const mScratch = getMaskEraseScratch(w, h);
           const mCtx = mScratch.getContext('2d');
@@ -5582,7 +5707,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         if (segMaxX < targetSlot.offsetX || segMinX > targetSlot.offsetX + targetSlot.w) continue;
         const page = state.project.pages[targetSlot.pageIdx];
         const targetKeys = (activeStroke.isEraser && activeStroke.eraserScope === 'all')
-          ? getDrawableLayerDefs(state.project, page).map(l => l.id)
+          ? getDrawableLayerDefs(state.project, page).filter(l => !isLayerEffectivelyLocked(l.id, state.project, page)).map(l => l.id)
           : [activeStroke.layerKey];
         const lp1 = { x: p1.x - targetSlot.offsetX, y: p1.y }, lp2 = { x: p2.x - targetSlot.offsetX, y: p2.y };
         for (const k of targetKeys) {
@@ -5672,7 +5797,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const eraseAlpha = activeStroke.eraseAlpha ?? 1;
       for (const slot of slots) {
         const page = state.project.pages[slot.pageIdx];
-        const targetKeys = activeStroke.eraserScope === 'all' ? getDrawableLayerDefs(state.project, page).map(l => l.id) : [activeStroke.layerKey];
+        const targetKeys = activeStroke.eraserScope === 'all'
+          ? getDrawableLayerDefs(state.project, page).filter(l => !isLayerEffectivelyLocked(l.id, state.project, page)).map(l => l.id)
+          : [activeStroke.layerKey];
         for (const k of targetKeys) {
           if (!pageHasDrawableLayer(page, k)) continue;
           ensureLazyUndoSlot(activeStroke.lazyUndo, slot.pageIdx, k);
@@ -5739,6 +5866,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
     function clearPanelMaskOnActivePages() {
       if (!state.project) return;
+      if (!guardPanelsUnlocked('コマ枠の復元')) return;
       const layout = getActiveLayout();
       const targets = layout.slots.filter(s => {
         const pg = state.project.pages[s.pageIdx];
@@ -7324,6 +7452,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
     function addQuickPresetPanel(kind = 'inset') {
       if (!state.project) return;
+      if (!guardPanelsUnlocked('コマ追加')) return;
       const pageIdx = state.currentPageIdx;
       const page = state.project.pages[pageIdx];
       if (!page) return;
@@ -7386,6 +7515,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const leftIdx = rightIdx + 1;
       if (leftIdx >= pages.length) {
         showToast(`P${rightIdx + 1}は対になる左ページがありません。「+1P」でP${leftIdx + 1}を追加してから押してください`, 2600);
+        return false;
+      }
+      if (isPanelsEffectivelyLocked(state.project, pages[leftIdx]) || isPanelsEffectivelyLocked(state.project, pages[rightIdx])) {
+        showToast('🔒 コマ枠がロックされているため見開き大ゴマを作成できません（レイヤーの🔒で解除）', 2200);
         return false;
       }
 
@@ -8791,8 +8924,16 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       requestRender();
     }
 
-    function getScopeDrawableLayerIds(scope = 'active', actionLabel = '編集') {
-      if (scope === 'all') return getDrawableLayerDefs().map(l => l.id);
+    function getScopeDrawableLayerIds(scope = 'active', actionLabel = '編集', { allowLocked = false } = {}) {
+      if (scope === 'all') {
+        const all = getDrawableLayerDefs();
+        if (allowLocked) return all.map(l => l.id);
+        const unlocked = all.filter(l => !isLayerEffectivelyLocked(l.id)).map(l => l.id);
+        if (!unlocked.length && all.length) {
+          showToast(`🔒 すべてのレイヤーがロックされているため${actionLabel}できません`, 2200);
+        }
+        return unlocked;
+      }
       const activeDef = getLayerDef(state.activeLayer);
       if (!activeDef) return [];
       if (isPanelsDef(activeDef)) {
@@ -8800,11 +8941,25 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         return [];
       }
       if (isFolderDef(activeDef)) {
-        const kids = getFolderChildren(activeDef.id).map(l => l.id);
-        if (!kids.length) {
-          showToast(`フォルダ「${activeDef.label}」の中にレイヤーがありません`, 1800);
+        if (!allowLocked && activeDef.locked) {
+          notifyLayerLocked(activeDef.id, actionLabel);
+          return [];
         }
-        return kids;
+        const allKids = getFolderChildren(activeDef.id);
+        if (!allKids.length) {
+          showToast(`フォルダ「${activeDef.label}」の中にレイヤーがありません`, 1800);
+          return [];
+        }
+        if (allowLocked) return allKids.map(l => l.id);
+        const unlockedKids = allKids.filter(l => !isLayerEffectivelyLocked(l.id)).map(l => l.id);
+        if (!unlockedKids.length) {
+          showToast(`🔒 フォルダ「${activeDef.label}」内のレイヤーがすべてロックされているため${actionLabel}できません`, 2200);
+        }
+        return unlockedKids;
+      }
+      if (!allowLocked && isLayerEffectivelyLocked(activeDef.id)) {
+        notifyLayerLocked(activeDef.id, actionLabel);
+        return [];
       }
       return [activeDef.id];
     }
@@ -8826,7 +8981,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const tol = Math.max(0, Math.min(128, Number(cfg.tolerance) || 0)), expand = Math.max(-2, Math.min(4, parseInt(cfg.expand, 10) || 0));
       const refCanvas = createLayerCanvas(w, h), refCtx = refCanvas.getContext('2d', { willReadFrequently: true });
       if (cfg.reference === 'layer') {
-        const refIds = getScopeDrawableLayerIds('active', '自動選択');
+        const refIds = getScopeDrawableLayerIds('active', '自動選択', { allowLocked: true });
         if (!refIds.length) return null;
         for (const lyrId of refIds) {
           for (const slot of getTargetSlotsForLayer(lyrId, layout)) {
@@ -8952,6 +9107,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         ? state.activeLayer
         : (hasToneLayer ? 'tone' : (isDrawableLayerDef(activeDef) ? activeDef.id : getDrawableLayerDefs()[0]?.id));
       if (!targetLayerId) return;
+      if (isLayerEffectivelyLocked(targetLayerId)) {
+        notifyLayerLocked(targetLayerId, 'トーン貼り');
+        return;
+      }
       ensureLayerAndParentVisible(targetLayerId);
       const temp = createLayerCanvas(selObj.w, selObj.h), tCtx = temp.getContext('2d');
       tCtx.fillStyle = getToneFillStyle(tCtx, layout); tCtx.fillRect(0, 0, selObj.w, selObj.h);
@@ -9395,7 +9554,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
     function copyWandSelectionToClipboard({ silent = false } = {}) {
       if (!state.project || !state.wandSelection) return false;
-      const targetIds = getScopeDrawableLayerIds(state.tools.wand.scope || 'active', 'コピー');
+      const targetIds = getScopeDrawableLayerIds(state.tools.wand.scope || 'active', 'コピー', { allowLocked: true });
       if (!targetIds.length) return false;
       const sel = state.wandSelection, { minX, minY, maxX, maxY } = sel.bounds;
       const bw = Math.max(4, maxX - minX + 1), bh = Math.max(4, maxY - minY + 1), layout = getActiveLayout();
@@ -9436,7 +9595,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (!state.project || !selectionClipboard) return false;
       const clip = selectionClipboard;
       const layout = getActiveLayout();
-      const validIds = clip.layerIds.filter(id => isDrawableLayerDef(getLayerDef(id)));
+      const validIds = clip.layerIds.filter(id => isDrawableLayerDef(getLayerDef(id)) && !isLayerEffectivelyLocked(id));
       const targetIds = validIds.length ? validIds : [guardDrawableActiveLayer('貼り付け')].filter(Boolean);
       if (!targetIds.length) return false;
 
@@ -9565,6 +9724,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         ? state.activeLayer
         : (hasToneLayer ? 'tone' : (isDrawableLayerDef(activeDef) ? activeDef.id : getDrawableLayerDefs()[0]?.id));
       if (!targetLayerId) { state.lasso = null; updatePolyBar(); requestRender(); return; }
+      if (isLayerEffectivelyLocked(targetLayerId)) {
+        notifyLayerLocked(targetLayerId, 'トーン貼り');
+        state.lasso = null; updatePolyBar(); requestRender();
+        return;
+      }
       ensureLayerAndParentVisible(targetLayerId);
       const temp = createLayerCanvas(layout.totalW, layout.totalH), tCtx = temp.getContext('2d');
       tCtx.save(); tCtx.fillStyle = getToneFillStyle(tCtx, layout);
@@ -10591,6 +10755,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       if (tool === 'panel') {
+        if (!guardPanelsUnlocked('コマ枠の編集')) return;
         if (state.tools.panel.mode === 'mask') {
           const effMode = ev.altKey
             ? (state.tools.panel.maskMode === 'restore' ? 'erase' : 'restore')
@@ -10890,8 +11055,18 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           guardDrawableActiveLayer(isEraser ? '消しゴム' : '描画');
           return;
         }
+        if (isLayerEffectivelyLocked(targetDef.id)) {
+          notifyLayerLocked(targetDef.id, isEraser ? '消去' : '描画');
+          return;
+        }
         if (targetDef && !isLayerEffectivelyVisible(targetDef.id)) {
           showToast(`レイヤー「${targetDef.label}」（または親フォルダ）が非表示のため表示ONにしてください`, 2000);
+        }
+      } else {
+        const unlockedCount = getDrawableLayerDefs(state.project, strokePage).filter(l => !isLayerEffectivelyLocked(l.id, state.project, strokePage)).length;
+        if (unlockedCount === 0) {
+          showToast('🔒 すべてのレイヤーがロックされているため消去できません', 2200);
+          return;
         }
       }
 
@@ -11803,35 +11978,48 @@ stageCanvas.addEventListener('pointerleave', () => {
       const lm = getLayerDef(state.activeLayer);
       const badge = $('#hud-layer-badge');
       if (lm && isPanelsDef(lm)) {
-        badge.textContent = '📐 レイヤー: コマ枠（▲▼で順序移動可）';
-        badge.className = 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow';
+        const isLocked = !!lm.locked;
+        badge.textContent = isLocked
+          ? '🔒 📐 レイヤー: コマ枠 [ロック中]'
+          : '📐 レイヤー: コマ枠（▲▼で順序移動可）';
+        badge.className = isLocked
+          ? 'px-2.5 py-1 rounded-lg bg-[#2a171c]/95 border border-rose-400/75 text-[11px] font-semibold text-rose-200 shadow'
+          : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow';
       } else if (lm && isFolderDef(lm)) {
         const kidsCount = getFolderChildren(lm.id).length;
+        const isLocked = !!lm.locked;
         const tags = [`${kidsCount}枚`];
+        if (isLocked) tags.unshift('🔒ロック中');
         if (isItemAbovePanels(lm)) tags.push('枠上');
         if (lm.blendMode && lm.blendMode !== 'pass-through') tags.push(getBlendModeLabel(lm.blendMode));
         if (lm.clipping) tags.push('クリップ');
-        badge.textContent = `📁 フォルダ: ${lm.label} [${tags.join('・')}]`;
-        badge.className = 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-500/50 text-[11px] font-semibold text-amber-200 shadow';
+        badge.textContent = `${isLocked ? '🔒 ' : ''}📁 フォルダ: ${lm.label} [${tags.join('・')}]`;
+        badge.className = isLocked
+          ? 'px-2.5 py-1 rounded-lg bg-[#2a171c]/95 border border-rose-400/75 text-[11px] font-semibold text-rose-200 shadow'
+          : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-500/50 text-[11px] font-semibold text-amber-200 shadow';
       } else {
         const parent = getParentFolderDef(lm);
         const abovePanels = isItemAbovePanels(lm);
         const isSpreadLyr = isSpreadSpanLayerDef(lm);
+        const isLocked = !!(lm && isLayerEffectivelyLocked(lm.id));
         const tags = [];
+        if (isLocked) tags.push(lm && lm.locked ? '🔒ロック中' : '🔒親ロック中');
         if (isSpreadLyr) tags.push('見開きまたぎ');
         if (abovePanels) tags.push('枠またぎ');
-        if (lm && lm.whiteBorder) tags.push(`白フチ${lm.whiteBorderWidth || 6}px`);
         if (state.activeTool === 'pen') tags.push(getPenPresetMeta(state.tools.pen.preset).label);
+        if (lm && lm.whiteBorder) tags.push(`白フチ${lm.whiteBorderWidth || 6}px`);
         if (lm && lm.blendMode && lm.blendMode !== 'source-over') tags.push(getBlendModeLabel(lm.blendMode));
         if (lm && lm.clipping) tags.push('クリップ');
         const pathLabel = parent ? `📁${parent.label} / ${lm ? lm.label : ''}` : (lm ? lm.label : '');
-        const prefixIcon = isSpreadLyr ? '📖 ' : (abovePanels ? '✨ ' : '');
+        const prefixIcon = isLocked ? '🔒 ' : (isSpreadLyr ? '📖 ' : (abovePanels ? '✨ ' : ''));
         badge.textContent = `${prefixIcon}レイヤー: ${pathLabel}${tags.length ? ` [${tags.join('・')}]` : ''}`;
-        badge.className = isSpreadLyr
-          ? 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-cyan-400/70 text-[11px] font-semibold text-cyan-200 shadow'
-          : abovePanels
-            ? 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow'
-            : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-sky-500/40 text-[11px] font-semibold text-sky-200 shadow';
+        badge.className = isLocked
+          ? 'px-2.5 py-1 rounded-lg bg-[#2a171c]/95 border border-rose-400/75 text-[11px] font-semibold text-rose-200 shadow'
+          : isSpreadLyr
+            ? 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-cyan-400/70 text-[11px] font-semibold text-cyan-200 shadow'
+            : abovePanels
+              ? 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow'
+              : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-sky-500/40 text-[11px] font-semibold text-sky-200 shadow';
       }
     }
 
@@ -13357,6 +13545,7 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         $('#opt-pnl-clear-all').onclick = () => {
           const pg = state.project.pages[state.currentPageIdx]; if (!pg) return;
+          if (!guardPanelsUnlocked('全コマ消去', pg)) return;
           if (!pg.panels || pg.panels.length === 0) return;
           pushUndo('全コマ消去');
           pg.panels = [];
@@ -13370,6 +13559,7 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         $('#opt-pnl-reset').onclick = () => {
           const pg = state.project.pages[state.currentPageIdx]; if (!pg) return;
+          if (!guardPanelsUnlocked('コマ初期化', pg)) return;
           pushUndo('コマ初期化');
           const { inner } = getFrameRects();
           pg.panels = [{
@@ -13993,7 +14183,16 @@ stageCanvas.addEventListener('pointerleave', () => {
       const folderIdx = defs.findIndex(d => d.id === folderId && isFolderDef(d));
       if (folderIdx < 0) return;
       const folder = defs[folderIdx];
+      if (folder.locked) {
+        notifyLayerLocked(folder.id, '削除');
+        return;
+      }
       const children = defs.filter(d => isDrawableLayerDef(d) && d.parentId === folderId);
+      const lockedChild = children.find(c => c.locked);
+      if (lockedChild) {
+        showToast(`🔒 フォルダ内の「${lockedChild.label}」がロックされているため削除できません`, 2200);
+        return;
+      }
       const allDrawables = defs.filter(d => isDrawableLayerDef(d));
       const outsideDrawables = allDrawables.filter(d => d.parentId !== folderId);
 
@@ -14035,11 +14234,21 @@ stageCanvas.addEventListener('pointerleave', () => {
     function clearFolderOnCurrentPage(folderId) {
       const page = state.project?.pages[state.currentPageIdx];
       if (!page) return;
+      const folder = getLayerDef(folderId);
+      if (folder && folder.locked) {
+        notifyLayerLocked(folderId, 'クリア');
+        return;
+      }
       const kids = getFolderChildren(folderId);
       if (!kids.length) { showToast('フォルダ内にレイヤーがありません', 1400); return; }
+      const targetKids = kids.filter(lyr => !isLayerEffectivelyLocked(lyr.id));
+      if (!targetKids.length) {
+        showToast('🔒 フォルダ内のレイヤーがすべてロックされているためクリアできません', 2200);
+        return;
+      }
       clearBubbleMergeSession();
       pushUndo('フォルダ内クリア');
-      kids.forEach(lyr => {
+      targetKids.forEach(lyr => {
         const c = ensurePageLayerCanvas(page, lyr.id);
         c.getContext('2d').clearRect(0, 0, c.width, c.height);
       });
@@ -14048,7 +14257,13 @@ stageCanvas.addEventListener('pointerleave', () => {
       renderLayersPanel();
       updateViewportHUD();
       scheduleSaveAndThumbs(); requestRender();
-      showToast(`フォルダ内の ${kids.length}レイヤーをクリアしました`, 1500);
+      const skipped = kids.length - targetKids.length;
+      showToast(
+        skipped > 0
+          ? `フォルダ内の ${targetKids.length}レイヤーをクリアしました（ロック中${skipped}枚は保護）`
+          : `フォルダ内の ${targetKids.length}レイヤーをクリアしました`,
+        1700
+      );
     }
 
     function moveLayerOrFolder(itemId, delta) {
@@ -14178,6 +14393,10 @@ stageCanvas.addEventListener('pointerleave', () => {
 
     function clearLayerOnCurrentPage(layerId) {
       const page = state.project?.pages[state.currentPageIdx]; if (!page) return;
+      if (isLayerEffectivelyLocked(layerId)) {
+        notifyLayerLocked(layerId, 'クリア');
+        return;
+      }
       const partner = getSpreadPartnerPageForLayer(layerId);
       clearBubbleMergeSession();
       pushUndo(partner ? '見開きレイヤークリア' : 'レイヤークリア');
@@ -14199,6 +14418,10 @@ stageCanvas.addEventListener('pointerleave', () => {
       const defs = getPageLayerDefs(curPage);
       const idx = defs.findIndex(l => l.id === layerId);
       if (idx < 0 || !isDrawableLayerDef(defs[idx])) return;
+      if (isLayerEffectivelyLocked(layerId, state.project, curPage)) {
+        notifyLayerLocked(layerId, '削除', state.project, curPage);
+        return;
+      }
       const drawables = defs.filter(l => isDrawableLayerDef(l));
       if (drawables.length <= 1) {
         showToast('このページには最低1枚の描画レイヤーが必要です', 1800);
@@ -14335,6 +14558,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       const folders = defs.filter(d => isFolderDef(d));
       const roots = getRootItems(defs);
       const abovePanelCount = defs.filter(d => isDrawableLayerDef(d) && isItemAbovePanels(d, state.project, curPage)).length;
+      const prevScrollTop = container.scrollTop;
       container.innerHTML = '';
 
       defs.forEach((item) => {
@@ -14372,9 +14596,12 @@ stageCanvas.addEventListener('pointerleave', () => {
                   : `<span class="px-1.5 py-0.5 rounded-full bg-[#1a1815] text-slate-400 text-[9px] shrink-0">最前面</span>`
                 }
               </div>
-              <label class="flex items-center gap-1 text-[10px] text-amber-200/85 cursor-pointer shrink-0" onclick="event.stopPropagation()">
-                <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
-              </label>
+              <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                <button type="button" class="lyr-lock px-1.5 py-0.5 rounded-md border text-[10px] leading-none transition ${item.locked ? 'bg-rose-500/25 border-rose-400/75 text-rose-200 font-bold' : 'bg-[#1b1915] hover:bg-[#332e26] border-amber-500/30 text-slate-400 hover:text-amber-200'}" title="${item.locked ? 'コマ枠ロック中（クリックで解除）' : 'コマ枠をロック（誤操作防止）'}">${item.locked ? '🔒' : '🔓'}</button>
+                <label class="flex items-center gap-1 text-[10px] text-amber-200/85 cursor-pointer shrink-0">
+                  <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
+                </label>
+              </div>
             </div>
             <div class="text-[9px] text-amber-100/70 mb-2 leading-snug">
               このカードより上にレイヤーを移動すると、コマ枠の上をまたいで絵が描けます
@@ -14392,6 +14619,13 @@ stageCanvas.addEventListener('pointerleave', () => {
           `;
 
           card.onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; updateViewportHUD(); renderLayersPanel(); };
+          card.querySelector('.lyr-lock').onclick = (e) => {
+            e.stopPropagation();
+            item.locked = !item.locked;
+            if (item.locked) clearSelectedPanel();
+            updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); requestRender();
+            showToast(item.locked ? '🔒 コマ枠をロックしました' : '🔓 コマ枠のロックを解除しました', 1300);
+          };
           card.querySelector('.lyr-vis').onchange = (e) => {
             setPanelsVisible(e.target.checked);
             renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender();
@@ -14439,9 +14673,12 @@ stageCanvas.addEventListener('pointerleave', () => {
                 ${abovePanels ? '<span class="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[9px] font-semibold shrink-0">枠上</span>' : ''}
                 <span class="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[9px] font-mono shrink-0">${children.length}</span>
               </div>
-              <label class="flex items-center gap-1 text-[10px] text-amber-200/80 cursor-pointer shrink-0" onclick="event.stopPropagation()">
-                <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
-              </label>
+              <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                <button type="button" class="lyr-lock px-1.5 py-0.5 rounded-md border text-[10px] leading-none transition ${item.locked ? 'bg-rose-500/25 border-rose-400/75 text-rose-200 font-bold' : 'bg-[#1d1a16] hover:bg-[#352f28] border-amber-500/30 text-slate-400 hover:text-amber-200'}" title="${item.locked ? 'フォルダロック中（中のレイヤーも保護・クリックで解除）' : 'フォルダをロック（中のレイヤーもまとめて保護）'}">${item.locked ? '🔒' : '🔓'}</button>
+                <label class="flex items-center gap-1 text-[10px] text-amber-200/80 cursor-pointer shrink-0">
+                  <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
+                </label>
+              </div>
             </div>
             <div class="flex items-center justify-between gap-1.5 mb-2" onclick="event.stopPropagation()">
               <select class="lyr-blend bg-[#1c1a17] border border-amber-500/30 rounded-md px-1.5 py-0.5 text-[10px] text-slate-200 flex-1 min-w-0">
@@ -14477,6 +14714,12 @@ stageCanvas.addEventListener('pointerleave', () => {
           nameInput.onfocus = () => { card.draggable = false; };
           nameInput.onblur = () => { card.draggable = !state.batchGroupMode; };
           nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); };
+          card.querySelector('.lyr-lock').onclick = (e) => {
+            e.stopPropagation();
+            item.locked = !item.locked;
+            updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
+            showToast(item.locked ? `🔒 フォルダ「${item.label}」と中身をロックしました` : `🔓 フォルダ「${item.label}」のロックを解除しました`, 1400);
+          };
           card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'pass-through'; updateViewportHUD(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomRoot) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
@@ -14507,6 +14750,9 @@ stageCanvas.addEventListener('pointerleave', () => {
         const hasWhiteBorder = !!item.whiteBorder;
         const wbWidth = item.whiteBorderWidth || 6;
         const canDelete = drawableCount > 1;
+        const isSelfLocked = !!item.locked;
+        const isParentLocked = !!(parent && parent.locked);
+        const isEffLocked = isSelfLocked || isParentLocked;
 
         const card = document.createElement('div');
         card.dataset.layerId = item.id;
@@ -14539,9 +14785,24 @@ stageCanvas.addEventListener('pointerleave', () => {
               ${isSpreadLyr ? '<span class="px-1 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[9px] font-bold shrink-0" title="見開き2ページをまたいで描画・編集できる連動レイヤー">📖見開き</span>' : ''}
               ${abovePanels ? '<span class="px-1 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[9px] font-semibold shrink-0" title="コマ枠より上に表示されます">枠上</span>' : ''}
             </div>
-            <label class="flex items-center gap-1 text-[10px] text-slate-400 cursor-pointer shrink-0" onclick="event.stopPropagation()">
-              <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-sky-400 w-3.5 h-3.5" />${parentHidden ? '親非表示' : '表示'}
-            </label>
+            <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+              <button type="button" class="lyr-lock px-1.5 py-0.5 rounded-md border text-[10px] leading-none transition ${
+                isSelfLocked
+                  ? 'bg-rose-500/25 border-rose-400/75 text-rose-200 font-bold'
+                  : isParentLocked
+                    ? 'bg-amber-500/20 border-amber-400/55 text-amber-200'
+                    : 'bg-[#1c1c22] hover:bg-[#32323c] border-[#3f3f46] text-slate-400 hover:text-slate-200'
+              }" title="${
+                isSelfLocked
+                  ? 'レイヤーロック中（描画・消去・移動・削除を保護・クリックで解除）'
+                  : isParentLocked
+                    ? '親フォルダがロック中（クリックでこのレイヤーも個別ロック）'
+                    : 'レイヤーをロック（描画・消去・移動・削除を防止）'
+              }">${isEffLocked ? '🔒' : '🔓'}</button>
+              <label class="flex items-center gap-1 text-[10px] text-slate-400 cursor-pointer shrink-0">
+                <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-sky-400 w-3.5 h-3.5" />${parentHidden ? '親非表示' : '表示'}
+              </label>
+            </div>
           </div>
           <div class="flex items-center justify-between gap-1 mb-2" onclick="event.stopPropagation()">
             <select class="lyr-blend bg-[#1c1c22] border border-[#3f3f46] rounded-md px-1.5 py-0.5 text-[10px] text-slate-200 flex-1 min-w-0">
@@ -14578,8 +14839,8 @@ stageCanvas.addEventListener('pointerleave', () => {
               }
             </div>
             <div class="flex items-center gap-1">
-              <button type="button" class="lyr-clr px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px]">クリア</button>
-              ${canDelete ? '<button type="button" class="lyr-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300" title="このページからレイヤーを削除">削除</button>' : ''}
+              <button type="button" class="lyr-clr px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] ${isEffLocked ? 'opacity-40' : ''}">クリア</button>
+              ${canDelete ? `<button type="button" class="lyr-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300 ${isEffLocked ? 'opacity-40' : ''}" title="このページからレイヤーを削除">削除</button>` : ''}
             </div>
           </div>
         `;
@@ -14614,6 +14875,13 @@ stageCanvas.addEventListener('pointerleave', () => {
         nameInput.onfocus = () => { card.draggable = false; };
         nameInput.onblur = () => { card.draggable = !state.batchGroupMode; };
         nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; syncSpreadPartnerLayerProps(item.id); updateViewportHUD(); scheduleAutoSave(); };
+        card.querySelector('.lyr-lock').onclick = (e) => {
+          e.stopPropagation();
+          item.locked = !item.locked;
+          syncSpreadPartnerLayerProps(item.id);
+          updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
+          showToast(item.locked ? `🔒 「${item.label}」をロックしました` : `🔓 「${item.label}」のロックを解除しました`, 1300);
+        };
         card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; const dirty = syncSpreadPartnerLayerProps(item.id); scheduleSaveAndThumbs(dirty); requestRender(); };
         card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'source-over'; const dirty = syncSpreadPartnerLayerProps(item.id); updateViewportHUD(); scheduleSaveAndThumbs(dirty); requestRender(); };
         card.querySelector('.lyr-wb').onchange = (e) => {
@@ -14649,6 +14917,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         container.appendChild(card);
       });
       enhanceRangeInputs(container);
+      container.scrollTop = prevScrollTop;
     }
 
     function attachLayerCardDnD(card, item) {
@@ -14683,6 +14952,13 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (dragged && isFolderDef(dragged) && item.parentId === dragged.id) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
+        const listEl = $('#layer-list-drawing');
+        if (listEl) {
+          const lr = listEl.getBoundingClientRect();
+          const edgeZone = 36;
+          if (e.clientY < lr.top + edgeZone) listEl.scrollTop -= 10;
+          else if (e.clientY > lr.bottom - edgeZone) listEl.scrollTop += 10;
+        }
         clearDropVisuals();
         const pos = resolveDropPosition(e);
         if (pos === 'inside') card.classList.add('layer-drop-inside');
@@ -16032,6 +16308,8 @@ stageCanvas.addEventListener('pointerleave', () => {
           btn.onclick = () => setViewMode(btn.dataset.pgview);
         });
       }
+      const scrollBox = $('#page-list-scroll');
+      const prevScrollTop = scrollBox ? scrollBox.scrollTop : 0;
       const mode = pageListThumbSize;
       const thumbMaxW = getPageListThumbMaxW();
       list.className = mode === 'md' ? 'grid grid-cols-2 gap-2' : 'space-y-2.5';
@@ -16156,6 +16434,13 @@ stageCanvas.addEventListener('pointerleave', () => {
           if (draggingPageIdx === null || draggingPageIdx === idx) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
+          const sbEl = $('#page-list-scroll');
+          if (sbEl) {
+            const sr = sbEl.getBoundingClientRect();
+            const edgeZone = 40;
+            if (e.clientY < sr.top + edgeZone) sbEl.scrollTop -= 12;
+            else if (e.clientY > sr.bottom - edgeZone) sbEl.scrollTop += 12;
+          }
           clearDropClasses();
           card.classList.add('ring-2', 'ring-sky-400');
           if (draggingPageIdx > idx) card.classList.add('border-t-2', 'border-t-sky-400');
@@ -16179,6 +16464,7 @@ stageCanvas.addEventListener('pointerleave', () => {
 
         list.appendChild(card);
       });
+      if (scrollBox) scrollBox.scrollTop = prevScrollTop;
     }
 
     function renderOverviewGrid() {
@@ -19014,6 +19300,87 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         };
       });
 
+      // Layer list scrollbar position toggle (right / left) & bottom display dock collapse
+      (() => {
+        const SB_SIDE_KEY = 'mbns_layer_sb_side_v1';
+        const DISP_COLLAPSE_KEY = 'mbns_layer_disp_collapsed_v1';
+        const listEl = $('#layer-list-drawing');
+        const sbBtn = $('#btn-layer-sb-side');
+        let sbSide = 'right';
+        try {
+          if (localStorage.getItem(SB_SIDE_KEY) === 'left') sbSide = 'left';
+        } catch (_) {}
+        const syncSbSide = () => {
+          const isLeft = sbSide === 'left';
+          if (listEl) listEl.classList.toggle('scrollbar-left', isLeft);
+          if (sbBtn) {
+            sbBtn.textContent = isLeft ? '◀ バー:左' : 'バー:右 ▶';
+            sbBtn.className = isLeft
+              ? 'px-1.5 py-0.5 rounded-md bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/55 text-[9px] text-sky-200 font-semibold shrink-0 transition'
+              : 'px-1.5 py-0.5 rounded-md bg-[#26262e] hover:bg-[#353540] border border-[#3f3f46] text-[9px] text-slate-300 font-semibold shrink-0 transition';
+          }
+        };
+        if (sbBtn) {
+          sbBtn.onclick = () => {
+            sbSide = sbSide === 'left' ? 'right' : 'left';
+            try { localStorage.setItem(SB_SIDE_KEY, sbSide); } catch (_) {}
+            syncSbSide();
+            showToast(sbSide === 'left' ? 'レイヤー一覧の縦スクロールバーを左側に配置しました' : 'レイヤー一覧の縦スクロールバーを右側に配置しました', 1500);
+          };
+        }
+        syncSbSide();
+
+        const dispBtn = $('#btn-toggle-display-dock');
+        const dispBody = $('#layers-display-body');
+        const dispStateLbl = $('#lbl-display-dock-state');
+        let dispCollapsed = false;
+        try {
+          if (localStorage.getItem(DISP_COLLAPSE_KEY) === '1') dispCollapsed = true;
+        } catch (_) {}
+        const syncDispDock = () => {
+          if (dispBody) dispBody.classList.toggle('hidden', dispCollapsed);
+          if (dispStateLbl) dispStateLbl.textContent = dispCollapsed ? '▴ 開く' : '▾ 折畳む';
+        };
+        if (dispBtn) {
+          dispBtn.onclick = () => {
+            dispCollapsed = !dispCollapsed;
+            try { localStorage.setItem(DISP_COLLAPSE_KEY, dispCollapsed ? '1' : '0'); } catch (_) {}
+            syncDispDock();
+          };
+        }
+        syncDispDock();
+
+        // Page list scrollbar position toggle (right / left)
+        const PAGE_SB_SIDE_KEY = 'mbns_page_sb_side_v1';
+        const pageScrollEl = $('#page-list-scroll');
+        const pageSbBtn = $('#btn-page-sb-side');
+        let pageSbSide = 'right';
+        try {
+          const savedPageSb = localStorage.getItem(PAGE_SB_SIDE_KEY);
+          if (savedPageSb === 'left' || savedPageSb === 'right') pageSbSide = savedPageSb;
+          else if (sbSide === 'left') pageSbSide = 'left';
+        } catch (_) {}
+        const syncPageSbSide = () => {
+          const isLeft = pageSbSide === 'left';
+          if (pageScrollEl) pageScrollEl.classList.toggle('scrollbar-left', isLeft);
+          if (pageSbBtn) {
+            pageSbBtn.textContent = isLeft ? '◀ バー:左' : 'バー:右 ▶';
+            pageSbBtn.className = isLeft
+              ? 'px-1.5 py-0.5 rounded-md bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/55 text-[9px] text-sky-200 font-semibold transition'
+              : 'px-1.5 py-0.5 rounded-md bg-[#26262e] hover:bg-[#353540] border border-[#3f3f46] text-[9px] text-slate-300 font-semibold transition';
+          }
+        };
+        if (pageSbBtn) {
+          pageSbBtn.onclick = () => {
+            pageSbSide = pageSbSide === 'left' ? 'right' : 'left';
+            try { localStorage.setItem(PAGE_SB_SIDE_KEY, pageSbSide); } catch (_) {}
+            syncPageSbSide();
+            showToast(pageSbSide === 'left' ? 'ページ一覧の縦スクロールバーを左側に配置しました' : 'ページ一覧の縦スクロールバーを右側に配置しました', 1500);
+          };
+        }
+        syncPageSbSide();
+      })();
+
       $$('#pg-thumb-size-group .pg-size-btn').forEach(btn => {
         btn.onclick = () => {
           const next = btn.dataset.pgsize;
@@ -19687,7 +20054,8 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       resizeStageCanvas: () => resizeStageCanvas(),
       isCanvasNonEmpty: (c) => isCanvasNonEmpty(c),
       getCurrentPageId: (proj) => getCurrentPageId(proj),
-      isLayerVisibleInScope: (def) => isLayerDefVisibleInScope(def)
+      isLayerVisibleInScope: (def) => isLayerDefVisibleInScope(def),
+      isLayerLocked: (layerId, proj, page) => isLayerEffectivelyLocked(layerId, proj, page)
     };
 
     let _appInitialized = false;
@@ -21478,6 +21846,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           api.showToast('貼り付け先の描画レイヤーを選択してください', 1800);
           return;
         }
+        if (api.isLayerLocked && api.isLayerLocked(targetDef.id)) {
+          api.showToast(`🔒 「${targetDef.label}」がロックされているため貼付できません（解除するか「新規レイヤーに貼付」をON）`, 2400);
+          return;
+        }
 
         targetDef.visible = true;
         if (targetDef.parentId) {
@@ -21930,6 +22302,10 @@ _thumbPageId: pages[0] ? pages[0].id : '',
         }
 
         function syncHudActiveLayerLabel() {
+          if (api && typeof api.updateViewportHUD === 'function') {
+            api.updateViewportHUD();
+            return;
+          }
           const st = api.getState();
           const badge = document.getElementById('hud-layer-badge');
           if (!st || !st.project || !badge) return;
@@ -22250,6 +22626,11 @@ _thumbPageId: pages[0] ? pages[0].id : '',
               return;
             }
 
+            const lockedInSel = selectedBottomUp.find(d => api.isLayerLocked && api.isLayerLocked(d.id));
+            if (lockedInSel) {
+              api.showToast(`🔒 「${lockedInSel.label}」がロックされているため統合できません（解除するか「元を残して新規レイヤー化」をON）`, 2600);
+              return;
+            }
             const targetDef = selectedBottomUp[0];
             const uppersBottomUp = selectedBottomUp.slice(1);
             const removableIds = new Set(uppersBottomUp.map(u => u.id));
@@ -22339,6 +22720,14 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             }
 
             const lowerDef = defs[lowerIdx];
+            if (api.isLayerLocked && api.isLayerLocked(upperDef.id)) {
+              api.showToast(`🔒 「${upperDef.label}」がロックされているため下に統合できません`, 2200);
+              return;
+            }
+            if (api.isLayerLocked && api.isLayerLocked(lowerDef.id)) {
+              api.showToast(`🔒 統合先「${lowerDef.label}」がロックされているため統合できません`, 2200);
+              return;
+            }
             const curPg = pages[targetIndices[0]];
             const canRemoveDef = defs.filter(isDrawableDef).length > 1;
             api.pushUndo(`下に統合 (${upperDef.label} → ${lowerDef.label})`);
