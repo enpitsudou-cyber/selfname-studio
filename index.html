@@ -2356,7 +2356,7 @@
           item.locked = !!item.locked;
           cleaned.push(item);
         } else if (item.type === 'folder') {
-          item.parentId = null;
+          item.parentId = item.parentId || null;
           item.collapsed = !!item.collapsed;
           if (!item.blendMode) item.blendMode = 'pass-through';
           if (typeof item.clipping !== 'boolean') item.clipping = false;
@@ -2371,6 +2371,7 @@
           cleaned.push(item);
         } else {
           item.type = 'layer';
+          item.parentId = item.parentId || null;
           if (!item.blendMode || item.blendMode === 'pass-through') item.blendMode = 'source-over';
           if (typeof item.clipping !== 'boolean') item.clipping = false;
           if (typeof item.visible !== 'boolean') item.visible = true;
@@ -2391,19 +2392,38 @@
         });
       }
 
-      // Clear orphan parentIds
+      // Clear orphan or self-referential parentIds (both layers & nested folders)
+      const folderMap = new Map();
       cleaned.forEach(item => {
-        if (item.type === 'layer' && item.parentId && !folderIds.has(item.parentId)) {
+        if (item.type === 'folder') folderMap.set(item.id, item);
+      });
+      cleaned.forEach(item => {
+        if (item.type === 'panels') { item.parentId = null; return; }
+        if (item.parentId && (!folderIds.has(item.parentId) || item.parentId === item.id)) {
           item.parentId = null;
         }
       });
+      // Break any circular folder parent chains safely
+      cleaned.forEach(item => {
+        if (item.type !== 'folder' || !item.parentId) return;
+        const visited = new Set([item.id]);
+        let cur = folderMap.get(item.parentId);
+        while (cur) {
+          if (visited.has(cur.id)) {
+            item.parentId = null;
+            break;
+          }
+          visited.add(cur.id);
+          cur = cur.parentId ? folderMap.get(cur.parentId) : null;
+        }
+      });
 
-      // Keep folder children contiguous right after their parent folder
+      // Keep folder children (both layers and nested subfolders) contiguous right after their parent folder
       const childrenByFolder = new Map();
       folderIds.forEach(fid => childrenByFolder.set(fid, []));
       const rootItems = [];
       cleaned.forEach(item => {
-        if (item.type === 'layer' && item.parentId) {
+        if (item.type !== 'panels' && item.parentId && childrenByFolder.has(item.parentId)) {
           childrenByFolder.get(item.parentId).push(item);
         } else {
           rootItems.push(item);
@@ -2416,13 +2436,20 @@
       });
 
       const normalized = [];
-      for (const root of rootItems) {
-        normalized.push(root);
-        if (root.type === 'folder') {
-          const kids = childrenByFolder.get(root.id) || [];
-          for (const k of kids) normalized.push(k);
+      const emitted = new Set();
+      const emitPreOrder = (node) => {
+        if (!node || emitted.has(node.id)) return;
+        emitted.add(node.id);
+        normalized.push(node);
+        if (node.type === 'folder') {
+          const kids = childrenByFolder.get(node.id) || [];
+          for (const k of kids) emitPreOrder(k);
         }
-      }
+      };
+      for (const root of rootItems) emitPreOrder(root);
+      // Safety net in case any node was missed
+      for (const item of cleaned) emitPreOrder(item);
+
       defs.length = 0;
       normalized.forEach(item => defs.push(item));
       return defs;
@@ -2464,13 +2491,53 @@
       return getLayerDefs(proj, page).find(l => isPanelsDef(l)) || null;
     }
 
+    function getAncestorFolders(item, proj = state.project, page = null, defsOverride = null) {
+      if (!item || !item.parentId) return [];
+      const defs = defsOverride || getLayerDefs(proj, page);
+      const byId = new Map(defs.map(d => [d.id, d]));
+      const out = [];
+      const visited = new Set([item.id]);
+      let curId = item.parentId;
+      while (curId && !visited.has(curId)) {
+        visited.add(curId);
+        const f = byId.get(curId);
+        if (!f || !isFolderDef(f)) break;
+        out.push(f);
+        curId = f.parentId || null;
+      }
+      return out;
+    }
+
+    function getItemDepth(item, defs = null) {
+      if (!item || !item.parentId) return 0;
+      return getAncestorFolders(item, state.project, null, defs).length;
+    }
+
+    function isDescendantOfFolder(item, ancestorFolderId, defs = null) {
+      if (!item || !ancestorFolderId) return false;
+      return getAncestorFolders(item, state.project, null, defs).some(f => f.id === ancestorFolderId);
+    }
+
+    function getDirectChildren(parentId, defs = getLayerDefs()) {
+      const pid = parentId || null;
+      return (defs || []).filter(d => (d.parentId || null) === pid);
+    }
+
+    function getFolderSubtree(folderId, defs = getLayerDefs()) {
+      const list = defs || [];
+      const folder = list.find(d => d.id === folderId && isFolderDef(d));
+      if (!folder) return [];
+      return list.filter(d => d.id === folderId || isDescendantOfFolder(d, folderId, list));
+    }
+
     function isItemAbovePanels(item, proj = state.project, page = null) {
       if (!item || isPanelsDef(item)) return false;
       const defs = getLayerDefs(proj, page);
       const pIdx = defs.findIndex(d => isPanelsDef(d));
       if (pIdx < 0) return false;
-      const targetId = (!isFolderDef(item) && item.parentId) ? item.parentId : item.id;
-      const idx = defs.findIndex(d => d.id === targetId);
+      const ancestors = getAncestorFolders(item, proj, page, defs);
+      const rootId = ancestors.length ? ancestors[ancestors.length - 1].id : item.id;
+      const idx = defs.findIndex(d => d.id === rootId);
       return idx >= 0 && idx < pIdx;
     }
 
@@ -2479,7 +2546,8 @@
     }
 
     function getFolderChildren(folderId, proj = state.project, page = null) {
-      return getLayerDefs(proj, page).filter(l => isDrawableLayerDef(l) && l.parentId === folderId);
+      const defs = getLayerDefs(proj, page);
+      return defs.filter(l => isDrawableLayerDef(l) && isDescendantOfFolder(l, folderId, defs));
     }
 
     function getLayerDef(layerId, proj = state.project, page = null) {
@@ -2572,8 +2640,8 @@
     function isLayerEffectivelyVisible(layerId, proj = state.project, page = null) {
       const def = getLayerDef(layerId, proj, page);
       if (!def || !def.visible) return false;
-      const parent = getParentFolderDef(def, proj, page);
-      if (parent && !parent.visible) return false;
+      const ancestors = getAncestorFolders(def, proj, page);
+      if (ancestors.some(a => !a.visible)) return false;
       return true;
     }
 
@@ -2581,8 +2649,7 @@
       const def = getLayerDef(layerId, proj, page);
       if (!def) return false;
       if (def.locked) return true;
-      const parent = getParentFolderDef(def, proj, page);
-      return !!(parent && parent.locked);
+      return getAncestorFolders(def, proj, page).some(a => !!a.locked);
     }
 
     function getLayerLockReason(layerId, proj = state.project, page = null) {
@@ -2591,9 +2658,9 @@
       if (def.locked) {
         return { kind: isFolderDef(def) ? 'folder' : (isPanelsDef(def) ? 'panels' : 'layer'), label: def.label || '' };
       }
-      const parent = getParentFolderDef(def, proj, page);
-      if (parent && parent.locked) {
-        return { kind: 'parent', label: parent.label || 'フォルダ' };
+      const lockedAnc = getAncestorFolders(def, proj, page).find(a => !!a.locked);
+      if (lockedAnc) {
+        return { kind: 'parent', label: lockedAnc.label || 'フォルダ' };
       }
       return null;
     }
@@ -2628,8 +2695,11 @@
 
     function getLayerEffectiveOpacity(def, proj = state.project, page = null) {
       if (!def) return 1;
-      const parent = getParentFolderDef(def, proj, page);
-      return (def.opacity ?? 1) * (parent ? (parent.opacity ?? 1) : 1);
+      let op = def.opacity ?? 1;
+      for (const anc of getAncestorFolders(def, proj, page)) {
+        op *= (anc.opacity ?? 1);
+      }
+      return op;
     }
 
     function syncPanelsVisibleForCurrentPage() {
@@ -2968,12 +3038,13 @@
       }
       const topNodes = [];
       for (const item of defsBottomUp) {
-        if (isFolderDef(item)) {
-          topNodes.push(folderNodes.get(item.id));
-        } else if (isDrawableLayerDef(item) && item.parentId && folderNodes.has(item.parentId)) {
-          folderNodes.get(item.parentId).childrenBottomUp.push({ def: item, childrenBottomUp: null });
+        const node = isFolderDef(item)
+          ? folderNodes.get(item.id)
+          : { def: item, childrenBottomUp: null };
+        if (!isPanelsDef(item) && item.parentId && folderNodes.has(item.parentId)) {
+          folderNodes.get(item.parentId).childrenBottomUp.push(node);
         } else {
-          topNodes.push({ def: item, childrenBottomUp: null });
+          topNodes.push(node);
         }
       }
       return topNodes;
@@ -3636,14 +3707,19 @@
           return null;
         }
         if (targetDef.parentId) {
-          const pFld = getParentFolderDef(targetDef, state.project, pg);
-          if (!pFld || !pFld.visible || isLayerInClippingGroup(defsBottomUp, pFld.id)) {
-            return null;
+          const ancestors = getAncestorFolders(targetDef, state.project, pg);
+          if (!ancestors.length) return null;
+          const isolatedAncs = [];
+          for (const anc of ancestors) {
+            if (!anc.visible || isLayerInClippingGroup(defsBottomUp, anc.id)) return null;
+            if ((anc.blendMode && anc.blendMode !== 'pass-through') || (anc.opacity ?? 1) < 0.999) {
+              isolatedAncs.push(anc);
+            }
           }
-          const isIsolatedFolder = (pFld.blendMode && pFld.blendMode !== 'pass-through') || (pFld.opacity ?? 1) < 0.999;
-          if (isIsolatedFolder) {
+          if (isolatedAncs.length > 1) return null;
+          if (isolatedAncs.length === 1) {
             if (isSpreadSpan) return null;
-            isolatedFolderByPage.set(s.pageIdx, pFld);
+            isolatedFolderByPage.set(s.pageIdx, isolatedAncs[0]);
           }
         }
         idxByPage.set(s.pageIdx, idx);
@@ -3716,12 +3792,13 @@
           const isoFld = isolatedFolderByPage.get(slot.pageIdx);
           if (isoFld) {
             const fldId = isoFld.id;
-            const firstChildIdx = pgDefsBottomUp.findIndex(d => d.parentId === fldId);
+            const pgDefsAll = getPageLayerDefs(pg);
+            const firstChildIdx = pgDefsBottomUp.findIndex(d => isDescendantOfFolder(d, fldId, pgDefsAll));
             const fldHeaderIdx = pgDefsBottomUp.findIndex(d => d.id === fldId);
             const pageBelowDefs = firstChildIdx > 0 ? pgDefsBottomUp.slice(0, firstChildIdx) : [];
             const pageAboveDefs = fldHeaderIdx >= 0 ? pgDefsBottomUp.slice(fldHeaderIdx + 1) : [];
-            const fldBelowDefs = pgDefsBottomUp.slice(Math.max(0, firstChildIdx), splitIdx).filter(d => d.parentId === fldId);
-            const fldAboveDefs = pgDefsBottomUp.slice(splitIdx + 1, fldHeaderIdx).filter(d => d.parentId === fldId);
+            const fldBelowDefs = pgDefsBottomUp.slice(Math.max(0, firstChildIdx), splitIdx).filter(d => isDescendantOfFolder(d, fldId, pgDefsAll));
+            const fldAboveDefs = pgDefsBottomUp.slice(splitIdx + 1, fldHeaderIdx).filter(d => isDescendantOfFolder(d, fldId, pgDefsAll));
 
             if (pageBelowDefs.length) compositeDrawingLayers(bCtx, pageBelowDefs, slot.w, slot.h, drawPageLayer);
             bCtx.restore();
@@ -9597,8 +9674,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const def = getLayerDef(layerId);
       let changed = false;
       if (def && !def.visible) { def.visible = true; changed = true; }
-      const parent = getParentFolderDef(def);
-      if (parent && !parent.visible) { parent.visible = true; changed = true; }
+      for (const anc of getAncestorFolders(def)) {
+        if (!anc.visible) { anc.visible = true; changed = true; }
+      }
       if (changed) renderLayersPanel();
     }
 
@@ -12659,18 +12737,22 @@ stageCanvas.addEventListener('pointerleave', () => {
           : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-400/60 text-[11px] font-semibold text-amber-200 shadow';
       } else if (lm && isFolderDef(lm)) {
         const kidsCount = getFolderChildren(lm.id).length;
-        const isLocked = !!lm.locked;
+        const isLocked = isLayerEffectivelyLocked(lm.id);
+        const ancestors = getAncestorFolders(lm);
         const tags = [`${kidsCount}枚`];
-        if (isLocked) tags.unshift('🔒ロック中');
+        if (isLocked) tags.unshift(lm.locked ? '🔒ロック中' : '🔒親ロック中');
         if (isItemAbovePanels(lm)) tags.push('枠上');
         if (lm.blendMode && lm.blendMode !== 'pass-through') tags.push(getBlendModeLabel(lm.blendMode));
         if (lm.clipping) tags.push('クリップ');
-        badge.textContent = `${isLocked ? '🔒 ' : ''}📁 フォルダ: ${lm.label} [${tags.join('・')}]`;
+        const folderPath = ancestors.length
+          ? `${ancestors.slice().reverse().map(a => a.label).join(' / ')} / ${lm.label}`
+          : lm.label;
+        badge.textContent = `${isLocked ? '🔒 ' : ''}📁 フォルダ: ${folderPath} [${tags.join('・')}]`;
         badge.className = isLocked
           ? 'px-2.5 py-1 rounded-lg bg-[#2a171c]/95 border border-rose-400/75 text-[11px] font-semibold text-rose-200 shadow'
           : 'px-2.5 py-1 rounded-lg bg-[#1c1c21]/95 border border-amber-500/50 text-[11px] font-semibold text-amber-200 shadow';
       } else {
-        const parent = getParentFolderDef(lm);
+        const ancestors = lm ? getAncestorFolders(lm) : [];
         const abovePanels = isItemAbovePanels(lm);
         const isSpreadLyr = isSpreadSpanLayerDef(lm);
         const isLocked = !!(lm && isLayerEffectivelyLocked(lm.id));
@@ -12682,7 +12764,9 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (lm && lm.whiteBorder) tags.push(`白フチ${lm.whiteBorderWidth || 6}px`);
         if (lm && lm.blendMode && lm.blendMode !== 'source-over') tags.push(getBlendModeLabel(lm.blendMode));
         if (lm && lm.clipping) tags.push('クリップ');
-        const pathLabel = parent ? `📁${parent.label} / ${lm ? lm.label : ''}` : (lm ? lm.label : '');
+        const pathLabel = ancestors.length
+          ? `📁${ancestors.slice().reverse().map(a => a.label).join(' / ')} / ${lm ? lm.label : ''}`
+          : (lm ? lm.label : '');
         const prefixIcon = isLocked ? '🔒 ' : (isSpreadLyr ? '📖 ' : (abovePanels ? '✨ ' : ''));
         badge.textContent = `${prefixIcon}レイヤー: ${pathLabel}${tags.length ? ` [${tags.join('・')}]` : ''}`;
         badge.className = isLocked
@@ -14844,7 +14928,7 @@ stageCanvas.addEventListener('pointerleave', () => {
     let draggingLayerId = null;
 
     function getRootItems(defs = getLayerDefs()) {
-      return defs.filter(item => isFolderDef(item) || isPanelsDef(item) || !item.parentId);
+      return defs.filter(item => isPanelsDef(item) || !item.parentId);
     }
 
     function addOverPanelLayer() {
@@ -14968,9 +15052,11 @@ stageCanvas.addEventListener('pointerleave', () => {
 
       const moveOne = (targetDefs, targetItem) => {
         if (isFolderDef(targetItem)) {
-          const block = [targetItem, ...targetDefs.filter(d => isDrawableLayerDef(d) && d.parentId === targetItem.id)];
+          const block = getFolderSubtree(targetItem.id, targetDefs);
           const blockSet = new Set(block.map(b => b.id));
           const rest = targetDefs.filter(d => !blockSet.has(d.id));
+          targetItem.parentId = null;
+          targetItem.clipping = false;
           const nextPIdx = rest.findIndex(d => isPanelsDef(d));
           rest.splice(Math.max(0, nextPIdx), 0, ...block);
           targetDefs.length = 0;
@@ -15044,7 +15130,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       showToast(targetParentId ? `フォルダ内に「${newLayer.label}」を追加しました` : `「${newLayer.label}」を追加しました`);
     }
 
-    function addLayerFolder({ name = null, childIds = [] } = {}) {
+    function addLayerFolder({ name = null, childIds = [], parentFolderId = undefined } = {}) {
       if (!state.project) return null;
       const defs = getLayerDefs();
       const folderNum = getFolderDefs().length + 1;
@@ -15068,16 +15154,19 @@ stageCanvas.addEventListener('pointerleave', () => {
         return isDrawableLayerDef(item);
       });
 
+      let targetParentFolder = null;
+
       if (validChildIds.length > 0) {
         const selectedSet = new Set(validChildIds);
-        const firstIdx = defs.findIndex(d => selectedSet.has(d.id));
-        let insertIdx = firstIdx >= 0 ? firstIdx : 0;
-        const firstItem = defs[firstIdx];
-        if (firstItem && firstItem.parentId) {
-          const pIdx = defs.findIndex(d => d.id === firstItem.parentId);
-          if (pIdx >= 0) insertIdx = pIdx;
-        }
         const selectedLayers = defs.filter(d => selectedSet.has(d.id));
+        const firstParentId = selectedLayers[0]?.parentId || null;
+        const allSameParent = firstParentId && selectedLayers.every(l => (l.parentId || null) === firstParentId);
+        if (allSameParent) {
+          folder.parentId = firstParentId;
+          targetParentFolder = defs.find(d => d.id === firstParentId && isFolderDef(d)) || null;
+        }
+        const firstIdx = defs.findIndex(d => selectedSet.has(d.id));
+        const insertIdx = firstIdx >= 0 ? firstIdx : 0;
         const remaining = defs.filter(d => !selectedSet.has(d.id));
         const removedBefore = defs.slice(0, insertIdx).filter(d => selectedSet.has(d.id)).length;
         const safeIdx = Math.max(0, Math.min(remaining.length, insertIdx - removedBefore));
@@ -15092,26 +15181,44 @@ stageCanvas.addEventListener('pointerleave', () => {
         remaining.forEach(item => defs.push(item));
       } else {
         const activeItem = getLayerDef(state.activeLayer);
-        let insertIdx = 0;
-        if (activeItem) {
-          if (activeItem.parentId) {
-            const pIdx = defs.findIndex(d => d.id === activeItem.parentId);
-            insertIdx = pIdx >= 0 ? pIdx : 0;
-          } else {
-            const aIdx = defs.indexOf(activeItem);
-            insertIdx = aIdx >= 0 ? aIdx : 0;
-          }
+        let resolvedParentId = null;
+        if (parentFolderId !== undefined) {
+          resolvedParentId = parentFolderId || null;
+        } else if (activeItem && !isPanelsDef(activeItem)) {
+          resolvedParentId = isFolderDef(activeItem) ? activeItem.id : (activeItem.parentId || null);
         }
-        defs.splice(insertIdx, 0, folder);
+        targetParentFolder = resolvedParentId ? (defs.find(d => d.id === resolvedParentId && isFolderDef(d)) || null) : null;
+        folder.parentId = targetParentFolder ? targetParentFolder.id : null;
+
+        if (targetParentFolder) {
+          targetParentFolder.collapsed = false;
+          if (activeItem && activeItem.id === targetParentFolder.id) {
+            const pIdx = defs.indexOf(targetParentFolder);
+            defs.splice(pIdx + 1, 0, folder);
+          } else if (activeItem && activeItem.parentId === targetParentFolder.id) {
+            const aIdx = defs.indexOf(activeItem);
+            defs.splice(aIdx >= 0 ? aIdx : defs.indexOf(targetParentFolder) + 1, 0, folder);
+          } else {
+            const pIdx = defs.indexOf(targetParentFolder);
+            defs.splice(pIdx + 1, 0, folder);
+          }
+        } else {
+          const aIdx = activeItem ? defs.indexOf(activeItem) : 0;
+          defs.splice(aIdx >= 0 ? aIdx : 0, 0, folder);
+        }
       }
 
       normalizeLayerDefs(defs);
       state.activeLayer = folder.id;
+      const curPage = getCurrentPage();
+      if (curPage) curPage.activeLayer = folder.id;
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
       showToast(
         validChildIds.length
           ? `「${folder.label}」を作成し ${validChildIds.length}枚のレイヤーをまとめました`
-          : `「${folder.label}」を作成しました`
+          : targetParentFolder
+            ? `📁${targetParentFolder.label} の中にサブフォルダ「${folder.label}」を作成しました`
+            : `「${folder.label}」を作成しました`
       );
       return folder;
     }
@@ -15124,52 +15231,69 @@ stageCanvas.addEventListener('pointerleave', () => {
       scheduleAutoSave();
     }
 
-    function moveLayerToFolder(layerId, targetFolderId) {
+    function moveLayerToFolder(itemId, targetFolderId) {
       const defs = getLayerDefs();
-      const lyr = defs.find(d => d.id === layerId && isDrawableLayerDef(d));
-      if (!lyr) return;
+      const item = defs.find(d => d.id === itemId && !isPanelsDef(d));
+      if (!item) return;
       const nextParent = targetFolderId || null;
-      if ((lyr.parentId || null) === nextParent) return;
+      if ((item.parentId || null) === nextParent) return;
 
-      const oldIdx = defs.indexOf(lyr);
-      defs.splice(oldIdx, 1);
-      lyr.parentId = nextParent;
-      lyr.clipping = false;
-
-      if (nextParent) {
-        const folder = defs.find(d => d.id === nextParent && isFolderDef(d));
-        if (folder) {
-          folder.collapsed = false;
-          const fIdx = defs.indexOf(folder);
-          defs.splice(fIdx + 1, 0, lyr);
-        } else {
-          lyr.parentId = null;
-          defs.unshift(lyr);
+      if (isFolderDef(item) && nextParent) {
+        const targetFolder = defs.find(d => d.id === nextParent && isFolderDef(d));
+        if (!targetFolder || targetFolder.id === item.id || isDescendantOfFolder(targetFolder, item.id, defs)) {
+          showToast('自分自身や配下のフォルダの中へは移動できません', 1800);
+          return;
         }
-      } else {
-        defs.unshift(lyr);
       }
 
+      const block = isFolderDef(item) ? getFolderSubtree(item.id, defs) : [item];
+      const blockSet = new Set(block.map(b => b.id));
+      const rest = defs.filter(d => !blockSet.has(d.id));
+      item.parentId = nextParent;
+      item.clipping = false;
+
+      if (nextParent) {
+        const folder = rest.find(d => d.id === nextParent && isFolderDef(d));
+        if (folder) {
+          folder.collapsed = false;
+          const fIdx = rest.indexOf(folder);
+          rest.splice(fIdx + 1, 0, ...block);
+        } else {
+          item.parentId = null;
+          rest.unshift(...block);
+        }
+      } else {
+        rest.unshift(...block);
+      }
+
+      defs.length = 0;
+      rest.forEach(d => defs.push(d));
       normalizeLayerDefs(defs);
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
       const folderObj = nextParent ? getLayerDef(nextParent) : null;
-      showToast(folderObj ? `「${lyr.label}」を📁${folderObj.label}へ格納しました` : `「${lyr.label}」をフォルダから出しました`, 1500);
+      showToast(folderObj ? `「${item.label}」を📁${folderObj.label}へ格納しました` : `「${item.label}」をフォルダから出しました`, 1500);
     }
 
-    function removeLayerFromFolder(layerId) {
+    function removeLayerFromFolder(itemId) {
       const defs = getLayerDefs();
-      const lyr = defs.find(d => d.id === layerId && isDrawableLayerDef(d));
-      if (!lyr || !lyr.parentId) return;
-      const parentId = lyr.parentId;
-      const oldIdx = defs.indexOf(lyr);
-      defs.splice(oldIdx, 1);
-      lyr.parentId = null;
-      lyr.clipping = false;
-      const pIdx = defs.findIndex(d => d.id === parentId);
-      defs.splice(pIdx >= 0 ? pIdx : 0, 0, lyr);
+      const item = defs.find(d => d.id === itemId && !isPanelsDef(d));
+      if (!item || !item.parentId) return;
+      const parentId = item.parentId;
+      const parentFolder = defs.find(d => d.id === parentId && isFolderDef(d));
+      const nextParentId = parentFolder ? (parentFolder.parentId || null) : null;
+
+      const block = isFolderDef(item) ? getFolderSubtree(item.id, defs) : [item];
+      const blockSet = new Set(block.map(b => b.id));
+      const rest = defs.filter(d => !blockSet.has(d.id));
+      item.parentId = nextParentId;
+      item.clipping = false;
+      const pIdx = rest.findIndex(d => d.id === parentId);
+      rest.splice(pIdx >= 0 ? pIdx : 0, 0, ...block);
+      defs.length = 0;
+      rest.forEach(d => defs.push(d));
       normalizeLayerDefs(defs);
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
-      showToast(`「${lyr.label}」をフォルダの外へ出しました`, 1400);
+      showToast(nextParentId ? `「${item.label}」を1つ上のフォルダへ出しました` : `「${item.label}」をフォルダの外へ出しました`, 1400);
     }
 
     function ungroupFolder(folderId) {
@@ -15177,15 +15301,16 @@ stageCanvas.addEventListener('pointerleave', () => {
       const folderIdx = defs.findIndex(d => d.id === folderId && isFolderDef(d));
       if (folderIdx < 0) return;
       const folder = defs[folderIdx];
-      const children = defs.filter(d => isDrawableLayerDef(d) && d.parentId === folderId);
-      children.forEach(c => { c.parentId = null; });
+      const inheritedParentId = folder.parentId || null;
+      const directKids = defs.filter(d => !isPanelsDef(d) && d.parentId === folderId);
+      directKids.forEach(c => { c.parentId = inheritedParentId; });
       defs.splice(folderIdx, 1);
       normalizeLayerDefs(defs);
       if (state.activeLayer === folderId) {
-        state.activeLayer = children[0]?.id || getDrawableLayerDefs()[0]?.id || 'pen';
+        state.activeLayer = directKids[0]?.id || getDrawableLayerDefs()[0]?.id || 'pen';
       }
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
-      showToast(`フォルダ「${folder.label}」を解除しました（中のレイヤーは保持）`, 1800);
+      showToast(`フォルダ「${folder.label}」を解除しました（中身は保持）`, 1800);
     }
 
     function deleteLayerFolder(folderId) {
@@ -15195,41 +15320,45 @@ stageCanvas.addEventListener('pointerleave', () => {
       const folderIdx = defs.findIndex(d => d.id === folderId && isFolderDef(d));
       if (folderIdx < 0) return;
       const folder = defs[folderIdx];
-      if (folder.locked) {
-        notifyLayerLocked(folder.id, '削除');
+      if (isLayerEffectivelyLocked(folder.id, state.project, curPage)) {
+        notifyLayerLocked(folder.id, '削除', state.project, curPage);
         return;
       }
-      const children = defs.filter(d => isDrawableLayerDef(d) && d.parentId === folderId);
-      const lockedChild = children.find(c => c.locked);
-      if (lockedChild) {
-        showToast(`🔒 フォルダ内の「${lockedChild.label}」がロックされているため削除できません`, 2200);
+      const subtree = getFolderSubtree(folderId, defs);
+      const descendants = subtree.filter(d => d.id !== folderId);
+      const lockedDesc = descendants.find(c => c.locked);
+      if (lockedDesc) {
+        showToast(`🔒 フォルダ内の「${lockedDesc.label}」がロックされているため削除できません`, 2200);
         return;
       }
+      const subSet = new Set(subtree.map(d => d.id));
+      const descDrawables = descendants.filter(d => isDrawableLayerDef(d));
       const allDrawables = defs.filter(d => isDrawableLayerDef(d));
-      const outsideDrawables = allDrawables.filter(d => d.parentId !== folderId);
+      const outsideDrawables = allDrawables.filter(d => !subSet.has(d.id));
 
       pushUndo(`フォルダ削除 (${folder.label})`);
 
       const rescued = [];
-      const deletedIds = [];
-      children.forEach((c, idx) => {
-        if (outsideDrawables.length === 0 && idx === children.length - 1) {
+      const deletedDrawableIds = [];
+      descDrawables.forEach((c, idx) => {
+        if (outsideDrawables.length === 0 && idx === descDrawables.length - 1) {
           c.parentId = null;
           c.clipping = false;
           rescued.push(c);
         } else {
-          deletedIds.push(c.id);
+          deletedDrawableIds.push(c.id);
         }
       });
 
-      const delSet = new Set([folderId, ...deletedIds]);
+      const rescuedSet = new Set(rescued.map(r => r.id));
+      const delSet = new Set(subtree.filter(d => !rescuedSet.has(d.id)).map(d => d.id));
       const next = defs.filter(d => !delSet.has(d.id));
       defs.length = 0;
       next.forEach(d => defs.push(d));
       normalizeLayerDefs(defs);
 
-      if (curPage.canvases && deletedIds.length) {
-        deletedIds.forEach(id => delete curPage.canvases[id]);
+      if (curPage.canvases && deletedDrawableIds.length) {
+        deletedDrawableIds.forEach(id => delete curPage.canvases[id]);
       }
       if (delSet.has(state.activeLayer)) {
         state.activeLayer = rescued[0]?.id || getDrawableLayerDefs(state.project, curPage)[0]?.id || 'pen';
@@ -15246,9 +15375,8 @@ stageCanvas.addEventListener('pointerleave', () => {
     function clearFolderOnCurrentPage(folderId) {
       const page = state.project?.pages[state.currentPageIdx];
       if (!page) return;
-      const folder = getLayerDef(folderId);
-      if (folder && folder.locked) {
-        notifyLayerLocked(folderId, 'クリア');
+      if (isLayerEffectivelyLocked(folderId, state.project, page)) {
+        notifyLayerLocked(folderId, 'クリア', state.project, page);
         return;
       }
       const kids = getFolderChildren(folderId);
@@ -15283,52 +15411,37 @@ stageCanvas.addEventListener('pointerleave', () => {
       const item = defs.find(d => d.id === itemId);
       if (!item) return;
 
-      if (isDrawableLayerDef(item) && item.parentId) {
-        const siblings = defs.filter(d => isDrawableLayerDef(d) && d.parentId === item.parentId);
-        const sIdx = siblings.indexOf(item);
-        const targetIdx = sIdx + delta;
-        if (targetIdx >= 0 && targetIdx < siblings.length) {
-          const targetItem = siblings[targetIdx];
-          const oldIdx = defs.indexOf(item);
-          defs.splice(oldIdx, 1);
-          const newTargetIdx = defs.indexOf(targetItem);
-          defs.splice(delta < 0 ? newTargetIdx : newTargetIdx + 1, 0, item);
-        } else if (delta < 0) {
-          const oldIdx = defs.indexOf(item);
-          defs.splice(oldIdx, 1);
-          const pIdx = defs.findIndex(d => d.id === item.parentId);
-          item.parentId = null;
-          item.clipping = false;
-          defs.splice(Math.max(0, pIdx), 0, item);
-        } else {
-          const oldIdx = defs.indexOf(item);
-          defs.splice(oldIdx, 1);
-          const pIdx = defs.findIndex(d => d.id === item.parentId);
-          const restKids = defs.filter(d => isDrawableLayerDef(d) && d.parentId === item.parentId).length;
-          item.parentId = null;
-          item.clipping = false;
-          defs.splice(Math.min(defs.length, pIdx + 1 + restKids), 0, item);
-        }
-      } else {
-        const roots = getRootItems(defs);
-        const rIdx = roots.indexOf(item);
-        const targetRIdx = rIdx + delta;
-        if (rIdx < 0 || targetRIdx < 0 || targetRIdx >= roots.length) return;
-        const [movedRoot] = roots.splice(rIdx, 1);
-        roots.splice(targetRIdx, 0, movedRoot);
+      const curParentId = isPanelsDef(item) ? null : (item.parentId || null);
+      const siblings = getDirectChildren(curParentId, defs);
+      const sIdx = siblings.indexOf(item);
+      if (sIdx < 0) return;
 
-        const rebuilt = [];
-        for (const r of roots) {
-          rebuilt.push(r);
-          if (isFolderDef(r)) {
-            const kids = defs.filter(d => isDrawableLayerDef(d) && d.parentId === r.id);
-            rebuilt.push(...kids);
-          }
-        }
-        defs.length = 0;
-        rebuilt.forEach(d => defs.push(d));
+      const block = isFolderDef(item) ? getFolderSubtree(item.id, defs) : [item];
+      const blockSet = new Set(block.map(b => b.id));
+      const rest = defs.filter(d => !blockSet.has(d.id));
+      const targetIdx = sIdx + delta;
+
+      if (targetIdx >= 0 && targetIdx < siblings.length) {
+        const targetItem = siblings[targetIdx];
+        const tIdx = rest.indexOf(targetItem);
+        if (tIdx < 0) return;
+        const targetSpan = isFolderDef(targetItem) ? getFolderSubtree(targetItem.id, rest).length : 1;
+        rest.splice(delta < 0 ? tIdx : tIdx + targetSpan, 0, ...block);
+      } else if (curParentId) {
+        // Move out one level above or below parent folder
+        const parentFolder = rest.find(d => d.id === curParentId && isFolderDef(d));
+        if (!parentFolder) return;
+        const pIdx = rest.indexOf(parentFolder);
+        const pSpan = getFolderSubtree(parentFolder.id, rest).length;
+        item.parentId = parentFolder.parentId || null;
+        item.clipping = false;
+        rest.splice(delta < 0 ? Math.max(0, pIdx) : Math.min(rest.length, pIdx + pSpan), 0, ...block);
+      } else {
+        return;
       }
 
+      defs.length = 0;
+      rest.forEach(d => defs.push(d));
       normalizeLayerDefs(defs);
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
     }
@@ -15340,25 +15453,18 @@ stageCanvas.addEventListener('pointerleave', () => {
       const target = defs.find(d => d.id === targetId);
       if (!dragged || !target) return;
 
-      if (isFolderDef(dragged) || isPanelsDef(dragged)) {
-        if (isFolderDef(dragged) && target.parentId === dragged.id) return;
-        const block = isFolderDef(dragged)
-          ? [dragged, ...defs.filter(d => isDrawableLayerDef(d) && d.parentId === dragged.id)]
-          : [dragged];
-        const blockSet = new Set(block.map(b => b.id));
-        const rest = defs.filter(d => !blockSet.has(d.id));
+      if (isFolderDef(dragged) && isDescendantOfFolder(target, dragged.id, defs)) return;
 
-        const anchorRootId = target.parentId || target.id;
+      if (isPanelsDef(dragged)) {
+        const rest = defs.filter(d => d.id !== dragged.id);
+        const targetAncs = getAncestorFolders(target, state.project, null, rest);
+        const anchorRootId = targetAncs.length ? targetAncs[targetAncs.length - 1].id : target.id;
         const anchorIdx = rest.findIndex(d => d.id === anchorRootId);
         if (anchorIdx < 0) return;
-
-        let insertAt = anchorIdx;
-        if (position === 'bottom' || position === 'inside') {
-          const anchor = rest[anchorIdx];
-          const anchorKids = isFolderDef(anchor) ? rest.filter(d => isDrawableLayerDef(d) && d.parentId === anchor.id).length : 0;
-          insertAt = anchorIdx + 1 + anchorKids;
-        }
-        rest.splice(insertAt, 0, ...block);
+        const anchor = rest[anchorIdx];
+        const anchorSpan = isFolderDef(anchor) ? getFolderSubtree(anchor.id, rest).length : 1;
+        const insertAt = (position === 'bottom' || position === 'inside') ? (anchorIdx + anchorSpan) : anchorIdx;
+        rest.splice(insertAt, 0, dragged);
         defs.length = 0;
         rest.forEach(d => defs.push(d));
         normalizeLayerDefs(defs);
@@ -15366,39 +15472,40 @@ stageCanvas.addEventListener('pointerleave', () => {
         return;
       }
 
-      const oldIdx = defs.indexOf(dragged);
-      defs.splice(oldIdx, 1);
-      const tIdx = defs.indexOf(target);
-      if (tIdx < 0) { defs.unshift(dragged); normalizeLayerDefs(defs); renderLayersPanel(); return; }
+      const block = isFolderDef(dragged) ? getFolderSubtree(dragged.id, defs) : [dragged];
+      const blockSet = new Set(block.map(b => b.id));
+      const rest = defs.filter(d => !blockSet.has(d.id));
+      const tIdx = rest.indexOf(target);
+      if (tIdx < 0) return;
 
       if (isFolderDef(target) && position === 'inside') {
         target.collapsed = false;
         dragged.parentId = target.id;
         dragged.clipping = false;
-        defs.splice(tIdx + 1, 0, dragged);
+        rest.splice(tIdx + 1, 0, ...block);
       } else if (isFolderDef(target) && position === 'top') {
-        dragged.parentId = null;
-        defs.splice(tIdx, 0, dragged);
+        dragged.parentId = target.parentId || null;
+        rest.splice(tIdx, 0, ...block);
       } else if (isFolderDef(target) && position === 'bottom') {
         if (!target.collapsed) {
           dragged.parentId = target.id;
           dragged.clipping = false;
-          defs.splice(tIdx + 1, 0, dragged);
+          rest.splice(tIdx + 1, 0, ...block);
         } else {
-          const kidsCount = defs.filter(d => isDrawableLayerDef(d) && d.parentId === target.id).length;
-          dragged.parentId = null;
-          defs.splice(tIdx + 1 + kidsCount, 0, dragged);
+          const targetSpan = getFolderSubtree(target.id, rest).length;
+          dragged.parentId = target.parentId || null;
+          rest.splice(tIdx + targetSpan, 0, ...block);
         }
       } else if (isPanelsDef(target)) {
         dragged.parentId = null;
-        if (position === 'top') defs.splice(tIdx, 0, dragged);
-        else defs.splice(tIdx + 1, 0, dragged);
+        rest.splice(position === 'top' ? tIdx : tIdx + 1, 0, ...block);
       } else {
         dragged.parentId = target.parentId || null;
-        if (position === 'top') defs.splice(tIdx, 0, dragged);
-        else defs.splice(tIdx + 1, 0, dragged);
+        rest.splice(position === 'top' ? tIdx : tIdx + 1, 0, ...block);
       }
 
+      defs.length = 0;
+      rest.forEach(d => defs.push(d));
       normalizeLayerDefs(defs);
       updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs(); requestRender();
     }
@@ -15566,13 +15673,15 @@ stageCanvas.addEventListener('pointerleave', () => {
       container.innerHTML = '';
 
       defs.forEach((item) => {
-        const parent = isDrawableLayerDef(item) ? getParentFolderDef(item, state.project, curPage) : null;
-        if (parent && parent.collapsed) return;
+        const ancestors = isPanelsDef(item) ? [] : getAncestorFolders(item, state.project, curPage, defs);
+        if (ancestors.some(a => a.collapsed)) return;
+        const parent = ancestors.length ? ancestors[0] : null;
+        const depth = ancestors.length;
 
         const isFolder = isFolderDef(item);
         const isPanels = isPanelsDef(item);
         const isActive = state.activeLayer === item.id;
-        const parentHidden = !!(parent && !parent.visible);
+        const parentHidden = ancestors.some(a => !a.visible);
 
         /* ---- PANEL FRAME Z-ORDER LAYER CARD ---- */
         if (isPanels) {
@@ -15640,38 +15749,45 @@ stageCanvas.addEventListener('pointerleave', () => {
           return;
         }
 
-        /* ---- FOLDER CARD ---- */
+        /* ---- FOLDER CARD (Supports Nested Subfolders) ---- */
         if (isFolder) {
           const children = getFolderChildren(item.id, state.project, curPage);
-          const rootIdx = roots.indexOf(item);
-          const isBottomRoot = rootIdx === roots.length - 1;
-          const isClipped = !isBottomRoot && !!item.clipping;
+          const inFolder = depth > 0;
+          const siblings = getDirectChildren(item.parentId || null, defs);
+          const sibIdx = siblings.indexOf(item);
+          const isBottomInGroup = sibIdx === siblings.length - 1;
+          const isClipped = !isBottomInGroup && !!item.clipping;
           const abovePanels = isItemAbovePanels(item, state.project, curPage);
+          const isSelfLocked = !!item.locked;
+          const isParentLocked = ancestors.some(a => !!a.locked);
+          const isEffLocked = isSelfLocked || isParentLocked;
 
           const card = document.createElement('div');
           card.dataset.layerId = item.id;
           card.draggable = !state.batchGroupMode;
+          const indentPx = Math.min(depth, 5) * 12 + (isClipped ? 8 : 0);
+          if (indentPx > 0) card.style.marginLeft = `${indentPx}px`;
           card.className = `rounded-xl border px-2 py-1.5 cursor-pointer transition ${
             isActive
               ? 'bg-[#362c1e] border-amber-400 shadow'
               : 'bg-[#28241f] border-amber-500/35 hover:border-amber-400/70'
-          } ${isClipped ? 'ml-3 border-l-4 border-l-cyan-400' : ''}`;
+          } ${inFolder ? 'border-l-2 border-l-amber-400/70' : ''} ${isClipped ? 'border-l-4 border-l-cyan-400' : ''} ${parentHidden ? 'opacity-55' : ''}`;
 
           card.innerHTML = `
             <div class="flex items-center justify-between gap-1 mb-1.5">
               <div class="flex items-center gap-1 min-w-0 flex-1">
-                <span class="text-slate-500 text-[10px] cursor-grab select-none shrink-0" title="ドラッグで順序変更">⋮⋮</span>
+                <span class="text-slate-500 text-[10px] cursor-grab select-none shrink-0" title="ドラッグで順序変更・他フォルダ内へ格納">⋮⋮</span>
                 <button type="button" class="fld-toggle w-4 h-4 rounded bg-[#1d1a16] hover:bg-[#3a332a] text-amber-300 text-[9px] flex items-center justify-center shrink-0 transition" title="${item.collapsed ? 'フォルダを開く' : 'フォルダを閉じる'}">${item.collapsed ? '▶' : '▼'}</button>
                 ${isClipped ? '<span class="text-cyan-300 font-bold text-xs shrink-0">↳</span>' : ''}
                 <span class="text-xs leading-none shrink-0">${item.collapsed ? '📁' : '📂'}</span>
                 <input type="text" value="${escapeAttr(item.label)}" class="lyr-name bg-transparent font-bold text-xs ${isActive ? 'text-amber-100' : 'text-amber-200/90'} focus:bg-[#161922] rounded px-1 py-0.5 min-w-0 w-full truncate" />
                 ${abovePanels ? '<span class="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-200 text-[9px] font-semibold shrink-0">枠上</span>' : ''}
-                <span class="px-1 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[9px] font-mono shrink-0">${children.length}</span>
+                <span class="px-1 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[9px] font-mono shrink-0" title="配下の描画レイヤー数">${children.length}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
-                ${item.locked ? '<span class="px-1 py-0.5 rounded bg-rose-500/25 border border-rose-400/60 text-rose-200 text-[9px] leading-none font-bold shrink-0" title="フォルダロック中（一覧下のロックボタンで解除）">🔒</span>' : ''}
+                ${isEffLocked ? `<span class="px-1 py-0.5 rounded border text-[9px] leading-none font-bold shrink-0 ${isSelfLocked ? 'bg-rose-500/25 border-rose-400/60 text-rose-200' : 'bg-amber-500/20 border-amber-400/55 text-amber-200'}" title="${isSelfLocked ? 'フォルダロック中（一覧下のロックボタンで解除）' : '親フォルダがロック中'}">🔒</span>` : ''}
                 <label class="flex items-center gap-1 text-[10px] text-amber-200/80 cursor-pointer shrink-0">
-                  <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
+                  <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />${parentHidden ? '親非表示' : '表示'}
                 </label>
               </div>
             </div>
@@ -15684,17 +15800,19 @@ stageCanvas.addEventListener('pointerleave', () => {
                 <span class="lyr-op-val font-mono text-[10px] text-slate-300 w-8 text-right">${Math.round(item.opacity * 100)}%</span>
               </div>
             </div>
-            <div class="flex items-center justify-between gap-1 pt-1 border-t border-amber-500/15" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between gap-1 pt-1 border-t border-amber-500/15 flex-wrap" onclick="event.stopPropagation()">
               <div class="flex items-center gap-1">
-                <label class="flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] ${isBottomRoot ? 'opacity-35 cursor-not-allowed bg-[#1c1a17] border-[#34343c] text-slate-500' : isClipped ? 'cursor-pointer bg-cyan-500/20 border-cyan-400/60 text-cyan-200' : 'cursor-pointer bg-[#1c1a17] border-[#3f3f46] text-slate-300'}" title="下のレイヤーでクリッピング">
-                  <input type="checkbox" ${isClipped ? 'checked' : ''} ${isBottomRoot ? 'disabled' : ''} class="lyr-clip accent-cyan-400 w-3 h-3" /><span>クリップ</span>
+                <label class="flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] ${isBottomInGroup ? 'opacity-35 cursor-not-allowed bg-[#1c1a17] border-[#34343c] text-slate-500' : isClipped ? 'cursor-pointer bg-cyan-500/20 border-cyan-400/60 text-cyan-200' : 'cursor-pointer bg-[#1c1a17] border-[#3f3f46] text-slate-300'}" title="下のレイヤーでクリッピング">
+                  <input type="checkbox" ${isClipped ? 'checked' : ''} ${isBottomInGroup ? 'disabled' : ''} class="lyr-clip accent-cyan-400 w-3 h-3" /><span>クリップ</span>
                 </label>
-                <button type="button" class="lyr-up px-1.5 py-0.5 rounded bg-[#1d1a16] hover:bg-[#352f28] text-[10px] disabled:opacity-30" ${rootIdx === 0 ? 'disabled' : ''} title="フォルダを上へ">▲</button>
-                <button type="button" class="lyr-dn px-1.5 py-0.5 rounded bg-[#1d1a16] hover:bg-[#352f28] text-[10px] disabled:opacity-30" ${isBottomRoot ? 'disabled' : ''} title="フォルダを下へ">▼</button>
+                <button type="button" class="lyr-up px-1.5 py-0.5 rounded bg-[#1d1a16] hover:bg-[#352f28] text-[10px] disabled:opacity-30" ${(!inFolder && sibIdx === 0) ? 'disabled' : ''} title="${inFolder && sibIdx === 0 ? '親フォルダの上へ出す' : 'フォルダを上へ'}">▲</button>
+                <button type="button" class="lyr-dn px-1.5 py-0.5 rounded bg-[#1d1a16] hover:bg-[#352f28] text-[10px] disabled:opacity-30" ${(!inFolder && isBottomInGroup) ? 'disabled' : ''} title="${inFolder && isBottomInGroup ? '親フォルダの下へ出す' : 'フォルダを下へ'}">▼</button>
               </div>
               <div class="flex items-center gap-1">
-                <button type="button" class="fld-add-child px-1.5 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/45 text-sky-200 text-[10px]" title="このフォルダ内に新規レイヤーを追加">+中へ</button>
-                <button type="button" class="fld-ungroup px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-[10px]" title="フォルダを解除して中のレイヤーを外へ出す">解除</button>
+                <button type="button" class="fld-add-child px-1.5 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/45 text-sky-200 text-[10px]" title="このフォルダ内に新規レイヤーを追加">+レイヤー</button>
+                <button type="button" class="fld-add-subfld px-1.5 py-0.5 rounded bg-amber-600/25 hover:bg-amber-600/45 text-amber-200 text-[10px]" title="このフォルダ内にサブフォルダを作成">+📁</button>
+                ${inFolder ? '<button type="button" class="fld-out-fld px-1.5 py-0.5 rounded bg-[#1d1a16] hover:bg-[#352f28] text-slate-300 text-[10px]" title="1つ上の階層へ出す">外へ</button>' : ''}
+                <button type="button" class="fld-ungroup px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-[10px]" title="フォルダを解除して中身を外へ出す">解除</button>
               </div>
             </div>
           `;
@@ -15708,13 +15826,16 @@ stageCanvas.addEventListener('pointerleave', () => {
           nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); };
           card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'pass-through'; updateViewportHUD(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
-          card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomRoot) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
+          card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomInGroup) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           const opSlider = card.querySelector('.lyr-op'), opVal = card.querySelector('.lyr-op-val');
           opSlider.oninput = (e) => { item.opacity = +e.target.value / 100; opVal.textContent = `${e.target.value}%`; requestRender(); };
           opSlider.onchange = () => scheduleSaveAndThumbs([state.currentPageIdx]);
           card.querySelector('.lyr-up').onclick = () => moveLayerOrFolder(item.id, -1);
           card.querySelector('.lyr-dn').onclick = () => moveLayerOrFolder(item.id, 1);
           card.querySelector('.fld-add-child').onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; addCustomLayer(); };
+          card.querySelector('.fld-add-subfld').onclick = () => addLayerFolder({ parentFolderId: item.id });
+          const fldOutBtn = card.querySelector('.fld-out-fld');
+          if (fldOutBtn) fldOutBtn.onclick = () => removeLayerFromFolder(item.id);
           card.querySelector('.fld-ungroup').onclick = () => ungroupFolder(item.id);
 
           attachLayerCardDnD(card, item);
@@ -15723,8 +15844,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         }
 
         /* ---- DRAWABLE LAYER CARD ---- */
-        const inFolder = !!parent;
-        const siblings = inFolder ? getFolderChildren(parent.id, state.project, curPage) : roots;
+        const inFolder = depth > 0;
+        const siblings = getDirectChildren(item.parentId || null, defs);
         const sibIdx = siblings.indexOf(item);
         const isBottomInGroup = sibIdx === siblings.length - 1;
         const isClipped = !isBottomInGroup && !!item.clipping;
@@ -15735,24 +15856,30 @@ stageCanvas.addEventListener('pointerleave', () => {
         const wbWidth = item.whiteBorderWidth || 6;
         const canDelete = drawableCount > 1;
         const isSelfLocked = !!item.locked;
-        const isParentLocked = !!(parent && parent.locked);
+        const isParentLocked = ancestors.some(a => !!a.locked);
         const isEffLocked = isSelfLocked || isParentLocked;
 
         const card = document.createElement('div');
         card.dataset.layerId = item.id;
         card.draggable = !state.batchGroupMode;
+        const indentPx = Math.min(depth, 5) * 12 + (isClipped ? 8 : 0);
+        if (indentPx > 0) card.style.marginLeft = `${indentPx}px`;
         card.className = `rounded-xl border px-2 py-1.5 cursor-pointer transition ${
           state.batchGroupMode && isBatchChecked
             ? 'bg-amber-950/45 border-amber-400 shadow'
             : isActive
               ? (isSpreadLyr ? 'bg-[#1f343d] border-cyan-400 shadow' : abovePanels ? 'bg-[#2c3329] border-emerald-400 shadow' : 'bg-[#2a3444] border-sky-400 shadow')
               : (isSpreadLyr ? 'bg-[#232d33] border-cyan-500/45 hover:border-cyan-400/80' : 'bg-[#2b2b30] border-[#3f3f46] hover:border-[#555560]')
-        } ${inFolder ? 'ml-3 border-l-2 border-l-amber-500/60' : ''} ${isClipped ? 'ml-4 border-l-4 border-l-cyan-400' : ''} ${parentHidden ? 'opacity-55' : ''}`;
+        } ${inFolder ? 'border-l-2 border-l-amber-500/60' : ''} ${isClipped ? 'border-l-4 border-l-cyan-400' : ''} ${parentHidden ? 'opacity-55' : ''}`;
 
         const folderMoveSelectHtml = folders.length > 0 ? `
-          <select class="lyr-folder-sel bg-[#1c1c22] border border-[#3f3f46] rounded-md px-1 py-0.5 text-[10px] text-amber-200/90 max-w-[88px] truncate" title="格納先フォルダを変更">
+          <select class="lyr-folder-sel bg-[#1c1c22] border border-[#3f3f46] rounded-md px-1 py-0.5 text-[10px] text-amber-200/90 max-w-[92px] truncate" title="格納先フォルダを変更">
             <option value="" ${!inFolder ? 'selected' : ''}>📁 フォルダ外</option>
-            ${folders.map(f => `<option value="${escapeAttr(f.id)}" ${item.parentId === f.id ? 'selected' : ''}>📂 ${escapeAttr(f.label)}</option>`).join('')}
+            ${folders.map(f => {
+              const fDepth = getItemDepth(f, defs);
+              const prefix = fDepth > 0 ? `${'　'.repeat(Math.min(fDepth, 4))}└ ` : '';
+              return `<option value="${escapeAttr(f.id)}" ${item.parentId === f.id ? 'selected' : ''}>${prefix}📂 ${escapeAttr(f.label)}</option>`;
+            }).join('')}
           </select>
         ` : '';
 
@@ -15894,9 +16021,11 @@ stageCanvas.addEventListener('pointerleave', () => {
 
       const isPanels = isPanelsDef(item);
       const isFolder = isFolderDef(item);
-      const parent = isDrawableLayerDef(item) ? getParentFolderDef(item, state.project, curPage) : null;
+      const ancestors = isPanels ? [] : getAncestorFolders(item, state.project, curPage, listDefs);
+      const lockedAncestor = ancestors.find(a => !!a.locked) || null;
+      const parent = lockedAncestor || (ancestors.length ? ancestors[0] : null);
       const isSelfLocked = !!item.locked;
-      const isParentLocked = !!(parent && parent.locked);
+      const isParentLocked = !!lockedAncestor;
       const isEffLocked = isSelfLocked || isParentLocked;
       const isSpreadLyr = isSpreadSpanLayerDef(item);
 
@@ -15970,8 +16099,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         delBtn.className = 'px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#222228] border-[#34343c] text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed';
         delBtn.title = 'コマ枠レイヤーは削除できません';
       } else if (isFolder) {
-        const hasLockedChild = getFolderChildren(item.id, state.project, curPage).some(c => c.locked);
-        const blockedByLock = isSelfLocked || hasLockedChild;
+        const hasLockedChild = getFolderSubtree(item.id, listDefs).some(c => c.id !== item.id && c.locked);
+        const blockedByLock = isEffLocked || hasLockedChild;
         delBtn.disabled = false;
         delBtn.innerHTML = '<span>🗑 削除</span>';
         delBtn.className = `px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/45 text-rose-200 ${blockedByLock ? 'opacity-45' : ''}`;
@@ -16003,15 +16132,15 @@ stageCanvas.addEventListener('pointerleave', () => {
         showToast(item.locked ? '🔒 コマ枠をロックしました' : '🔓 コマ枠のロックを解除しました', 1300);
         return;
       }
+      const lockedAnc = getAncestorFolders(item, state.project, curPage, defs).find(a => !!a.locked);
+      if (lockedAnc && !item.locked) {
+        showToast(`🔒 親フォルダ「${lockedAnc.label}」がロック中です。親フォルダを選択してロック解除してください`, 2200);
+        return;
+      }
       if (isFolderDef(item)) {
         item.locked = !item.locked;
         updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
         showToast(item.locked ? `🔒 フォルダ「${item.label}」と中身をロックしました` : `🔓 フォルダ「${item.label}」のロックを解除しました`, 1400);
-        return;
-      }
-      const parent = getParentFolderDef(item, state.project, curPage);
-      if (parent && parent.locked && !item.locked) {
-        showToast(`🔒 親フォルダ「${parent.label}」がロック中です。親フォルダを選択してロック解除してください`, 2200);
         return;
       }
       item.locked = !item.locked;
@@ -16072,7 +16201,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         const rect = card.getBoundingClientRect();
         const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
         const dragged = draggingLayerId ? getLayerDef(draggingLayerId) : null;
-        if (isFolderDef(item) && dragged && isDrawableLayerDef(dragged)) {
+        if (isFolderDef(item) && dragged && !isPanelsDef(dragged) && dragged.id !== item.id && !(isFolderDef(dragged) && isDescendantOfFolder(item, dragged.id))) {
           if (ratio < 0.25) return 'top';
           if (ratio > 0.75) return 'bottom';
           return 'inside';
@@ -16083,7 +16212,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       card.addEventListener('dragover', (e) => {
         if (!draggingLayerId || draggingLayerId === item.id) return;
         const dragged = getLayerDef(draggingLayerId);
-        if (dragged && isFolderDef(dragged) && item.parentId === dragged.id) return;
+        if (dragged && isFolderDef(dragged) && isDescendantOfFolder(item, dragged.id)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
         const listEl = $('#layer-list-drawing');
@@ -16717,32 +16846,25 @@ stageCanvas.addEventListener('pointerleave', () => {
       for (const rec of topToBottom) {
         if (rec.sectionType === 1 || rec.sectionType === 2) {
           const fldId = uid('psdfld');
-          const depthLevel = folderStack.length;
-          if (depthLevel === 0) {
-            const fldItem = {
-              id: fldId,
-              type: 'folder',
-              name: rec.name || 'フォルダ',
-              visible: rec.visible,
-              opacity: rec.opacity,
-              blendMode: mapPsdBlendMode(rec.blendKey, true),
-              clipping: rec.clipping,
-              collapsed: rec.sectionType === 2,
-              selected: true
-            };
-            items.push(fldItem);
-            folderStack.push({ id: fldId, name: fldItem.name, visible: rec.visible, opacity: rec.opacity });
-          } else {
-            // Nested folder (depth >= 2): flatten into root folder while preserving name prefix
-            const rootFld = folderStack[0];
-            folderStack.push({ id: rootFld.id, name: rec.name, visible: rootFld.visible && rec.visible, opacity: rootFld.opacity * rec.opacity, nested: true });
-          }
+          const parentFld = folderStack.length > 0 ? folderStack[folderStack.length - 1] : null;
+          const fldItem = {
+            id: fldId,
+            type: 'folder',
+            parentId: parentFld ? parentFld.id : null,
+            name: rec.name || 'フォルダ',
+            visible: rec.visible,
+            opacity: rec.opacity,
+            blendMode: mapPsdBlendMode(rec.blendKey, true),
+            clipping: rec.clipping,
+            collapsed: rec.sectionType === 2,
+            selected: true
+          };
+          items.push(fldItem);
+          folderStack.push({ id: fldId, name: fldItem.name, visible: rec.visible, opacity: rec.opacity });
         } else if (rec.sectionType === 3) {
           if (folderStack.length > 0) folderStack.pop();
         } else {
           const activeFld = folderStack.length > 0 ? folderStack[folderStack.length - 1] : null;
-          const rootFld = folderStack.length > 0 ? folderStack[0] : null;
-          const prefix = folderStack.length >= 2 ? `${folderStack.slice(1).map(f => f.name).join('/')}/` : '';
           const fullCanvas = createLayerCanvas(width, height);
           if (rec.canvas && rec.w > 0 && rec.h > 0) {
             fullCanvas.getContext('2d').drawImage(rec.canvas, rec.left, rec.top);
@@ -16752,10 +16874,10 @@ stageCanvas.addEventListener('pointerleave', () => {
           items.push({
             id: uid('psdlyr'),
             type: 'layer',
-            parentId: rootFld ? rootFld.id : null,
-            name: `${prefix}${rec.name}`,
-            visible: rec.visible && (!activeFld || !activeFld.nested || activeFld.visible),
-            opacity: Math.max(0.05, Math.min(1, rec.opacity * (activeFld && activeFld.nested ? activeFld.opacity : 1))),
+            parentId: activeFld ? activeFld.id : null,
+            name: rec.name,
+            visible: rec.visible,
+            opacity: Math.max(0.05, Math.min(1, rec.opacity)),
             blendMode: mapPsdBlendMode(rec.blendKey, false),
             clipping: rec.clipping,
             empty: !rec.canvas || rec.w === 0 || rec.h === 0,
@@ -17204,15 +17326,26 @@ stageCanvas.addEventListener('pointerleave', () => {
         createdCanvases.set(newId, merged);
       } else {
         const psdFolderToNewId = new Map();
-        const selectedFolderIds = new Set(selectedLayersTopDown.map(l => l.parentId).filter(Boolean));
+        const psdFolderById = new Map(parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
+        const selectedFolderIds = new Set();
+        for (const l of selectedLayersTopDown) {
+          let pid = l.parentId || null;
+          while (pid && !selectedFolderIds.has(pid)) {
+            selectedFolderIds.add(pid);
+            pid = psdFolderById.get(pid)?.parentId || null;
+          }
+        }
 
         for (const item of parsed.items) {
           if (item.type === 'folder') {
             if (!keepFolders || !selectedFolderIds.has(item.id)) continue;
             const newFldId = uid('fld');
             psdFolderToNewId.set(item.id, newFldId);
+            const mappedFldParentId = (item.parentId && psdFolderToNewId.has(item.parentId))
+              ? psdFolderToNewId.get(item.parentId)
+              : null;
             createdDefs.push({
-              id: newFldId, type: 'folder', parentId: null,
+              id: newFldId, type: 'folder', parentId: mappedFldParentId,
               label: item.name || 'PSDフォルダ',
               accent: '#f59e0b',
               visible: item.visible,
@@ -23875,7 +24008,17 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       }
 
       if (activeDef.type === 'folder') {
-        const kids = defs.filter(d => isDrawableDef(d) && d.parentId === activeDef.id);
+        const isDescOf = (d, fid) => {
+          let pid = d.parentId || null;
+          const seen = new Set();
+          while (pid && !seen.has(pid)) {
+            if (pid === fid) return true;
+            seen.add(pid);
+            pid = defs.find(x => x.id === pid)?.parentId || null;
+          }
+          return false;
+        };
+        const kids = defs.filter(d => isDrawableDef(d) && isDescOf(d, activeDef.id));
         const items = [];
         for (const k of kids) {
           const src = api.ensurePageLayerCanvas(page, k.id, preset);
@@ -23941,8 +24084,18 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (!srcSlot) return;
 
       const srcPage = st.project.pages[srcSlot.pageIdx];
+      const isDescOfSel = (d, fid) => {
+        let pid = d.parentId || null;
+        const seen = new Set();
+        while (pid && !seen.has(pid)) {
+          if (pid === fid) return true;
+          seen.add(pid);
+          pid = defs.find(x => x.id === pid)?.parentId || null;
+        }
+        return false;
+      };
       const targetDefs = activeDef.type === 'folder'
-        ? defs.filter(d => isDrawableDef(d) && d.parentId === activeDef.id)
+        ? defs.filter(d => isDrawableDef(d) && isDescOfSel(d, activeDef.id))
         : [activeDef];
 
       const items = [];
@@ -25108,7 +25261,21 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             }
 
             const folder = defs[fldIdx];
-            const childrenBottomUp = [...defs].reverse().filter(d => isDrawableDef(d) && d.parentId === folder.id && d.visible);
+            const fldById = new Map(defs.filter(isFolderDef).map(f => [f.id, f]));
+            const isVisibleDescOf = (d, rootFid) => {
+              if (!d.visible) return false;
+              let pid = d.parentId || null;
+              const seen = new Set();
+              while (pid && !seen.has(pid)) {
+                if (pid === rootFid) return true;
+                seen.add(pid);
+                const pf = fldById.get(pid);
+                if (!pf || !pf.visible) return false;
+                pid = pf.parentId || null;
+              }
+              return false;
+            };
+            const childrenBottomUp = [...defs].reverse().filter(d => isDrawableDef(d) && isVisibleDescOf(d, folder.id));
             if (!childrenBottomUp.length) {
               api.showToast(`フォルダ「${folder.label}」内に表示中のレイヤーがありません`, 1800);
               return;
@@ -25130,7 +25297,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
             const newId = api.uid('lyr');
             const newLabel = `${folder.label}_統合`;
             const newDef = {
-              id: newId, type: 'layer', parentId: null, label: newLabel,
+              id: newId, type: 'layer', parentId: folder.parentId || null, label: newLabel,
               accent: '#fbbf24', visible: true, opacity: folder.opacity ?? 1.0,
               blendMode: (folder.blendMode && folder.blendMode !== 'pass-through') ? folder.blendMode : 'source-over',
               clipping: !!folder.clipping, whiteBorder: false, whiteBorderWidth: 6, builtin: false,
