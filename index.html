@@ -3887,6 +3887,88 @@
 
     function clearStrokeRenderCache() { strokeRenderCache = null; _strokeCacheEpoch++; }
 
+    function buildBubbleDragCache(draggedBubble) {
+      if (!state.project || !draggedBubble) return null;
+      const preset = getPreset();
+      const layout = getActiveLayout();
+      if (!layout || !layout.slots || !layout.slots.length) return null;
+      const spreadW = Math.max(1, layout.totalW || Math.max(...layout.slots.map(s => (s.clipX ?? s.offsetX) + (s.clipW ?? s.w))));
+      const spreadH = Math.max(1, layout.totalH || Math.max(...layout.slots.map(s => s.h)));
+
+      const bgCanvas = getStrokeCacheCanvas('below', spreadW, spreadH);
+      const bCtx = bgCanvas.getContext('2d');
+      bCtx.clearRect(0, 0, spreadW, spreadH);
+
+      const fgCanvas = getStrokeCacheCanvas('above', spreadW, spreadH);
+      const fCtx = fgCanvas.getContext('2d');
+      fCtx.clearRect(0, 0, spreadW, spreadH);
+
+      for (const slot of layout.slots) {
+        const pg = state.project.pages[slot.pageIdx];
+        const pgDefsBottomUp = [...getPageLayerDefs(pg)].reverse();
+        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+        bCtx.save();
+        bCtx.beginPath(); bCtx.rect(scx, 0, scw, slot.h); bCtx.clip();
+        bCtx.translate(slot.offsetX, 0);
+        bCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
+        bCtx.fillRect(0, 0, slot.w, slot.h);
+        compositeDrawingLayers(bCtx, pgDefsBottomUp, slot.w, slot.h, (tCtx, lyr) => {
+          if (isPanelsDef(lyr)) {
+            drawPanelBorders(tCtx, pg, 0);
+            return;
+          }
+          const srcC = pg.canvases && pg.canvases[lyr.id];
+          if (!srcC) return;
+          if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, srcC, 0, lyr.whiteBorderWidth || 6);
+          else tCtx.drawImage(srcC, 0, 0);
+        });
+        bCtx.restore();
+      }
+
+      if (state.layers.bubbles.visible) {
+        for (const slot of layout.slots) {
+          const pg = state.project.pages[slot.pageIdx];
+          bCtx.save();
+          bCtx.translate(slot.offsetX, 0);
+          for (const b of (pg.bubbles || [])) {
+            if (b === draggedBubble) continue;
+            drawSpeechBubble(bCtx, b, false);
+          }
+          bCtx.restore();
+        }
+      }
+
+      if (state.layers.guides.visible) {
+        const isSpread = layout.slots.length === 2;
+        for (const slot of layout.slots) {
+          drawManuscriptGuides(fCtx, preset, slot.offsetX, {
+            pageIdx: slot.pageIdx,
+            isSpread,
+            spreadSide: slot.side,
+            trimAligned: !!layout.isTrimAligned
+          });
+        }
+      }
+      if (layout.slots.length === 2) {
+        const foldX = layout.seamX || preset.canvasW;
+        const halfBand = layout.isTrimAligned ? 16 : 24;
+        const grad = fCtx.createLinearGradient(foldX - halfBand, 0, foldX + halfBand, 0);
+        grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+        grad.addColorStop(0.5, layout.isTrimAligned ? 'rgba(15, 23, 42, 0.11)' : 'rgba(15, 23, 42, 0.16)');
+        grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        fCtx.fillStyle = grad;
+        fCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
+      }
+
+      const targetSlot = layout.slots.find(s => (state.project.pages[s.pageIdx]?.bubbles || []).includes(draggedBubble)) || layout.slots[0];
+      return {
+        bgCanvas,
+        fgCanvas,
+        slotOffsetX: targetSlot ? targetSlot.offsetX : 0,
+        pageIdx: targetSlot ? targetSlot.pageIdx : state.currentPageIdx
+      };
+    }
+
     function getActiveBrushDisplayDiameter() {
       const t = state.activeTool;
       if (t === 'pen') {
@@ -5633,6 +5715,22 @@
       const shadowOff = 10 / Math.max(0.25, state.view.scale);
       stageCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
       stageCtx.fillRect(shadowOff, shadowOff, layout.totalW, layout.totalH);
+
+      if (bubbleDragState && bubbleDragState.cache && !activeStroke) {
+        const bCache = bubbleDragState.cache;
+        stageCtx.drawImage(bCache.bgCanvas, 0, 0);
+        if (state.layers.bubbles.visible && bubbleDragState.bubble) {
+          stageCtx.save();
+          stageCtx.translate(bCache.slotOffsetX, 0);
+          drawSpeechBubble(stageCtx, bubbleDragState.bubble, true);
+          stageCtx.restore();
+        }
+        stageCtx.drawImage(bCache.fgCanvas, 0, 0);
+        stageCtx.restore();
+        drawHoverCursor(stageCtx);
+        syncCanvasScrollbars();
+        return;
+      }
 
       if (cacheMatchesStroke) {
         activeStroke._needsFullRender = false;
@@ -11611,7 +11709,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           for (let i = bubbles.length - 1; i >= 0; i--) {
             const b = bubbles[i];
             if (Math.abs(lx - b.x) <= (b._w || 140) / 2 && Math.abs(ly - b.y) <= (b._h || 160) / 2) {
-              state.selectedBubble = b; bubbleDragState = { bubble: b, startX: lx, startY: ly, origX: b.x, origY: b.y, moved: false };
+              state.selectedBubble = b;
+              bubbleDragState = { bubble: b, pageIdx: slot.pageIdx, slotOffsetX: slot.offsetX, startX: lx, startY: ly, origX: b.x, origY: b.y, moved: false, cache: null };
               renderPlacedBubblesList(); requestRender(); return;
             }
           }
@@ -12075,12 +12174,18 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       const wPt = screenToWorld(pos.x, pos.y);
       if (bubbleDragState) {
-        const layout = getActiveLayout(), slot = layout.slots.find(s => state.project.pages[s.pageIdx].bubbles.includes(bubbleDragState.bubble)) || layout.slots[0];
-        const lx = wPt.x - (slot ? slot.offsetX : 0);
-        if (!bubbleDragState.moved && Math.hypot(lx - bubbleDragState.startX, wPt.y - bubbleDragState.startY) > 4) { pushUndo('フキダシ移動'); bubbleDragState.moved = true; }
-        bubbleDragState.bubble.x = bubbleDragState.origX + (lx - bubbleDragState.startX);
-        bubbleDragState.bubble.y = bubbleDragState.origY + (wPt.y - bubbleDragState.startY);
-        requestRender(); return;
+        const lx = wPt.x - (bubbleDragState.slotOffsetX || 0);
+        if (!bubbleDragState.moved && Math.hypot(lx - bubbleDragState.startX, wPt.y - bubbleDragState.startY) > 4) {
+          pushUndoForBubbles([bubbleDragState.pageIdx], 'フキダシ移動');
+          bubbleDragState.moved = true;
+          bubbleDragState.cache = buildBubbleDragCache(bubbleDragState.bubble);
+        }
+        if (bubbleDragState.moved) {
+          bubbleDragState.bubble.x = bubbleDragState.origX + (lx - bubbleDragState.startX);
+          bubbleDragState.bubble.y = bubbleDragState.origY + (wPt.y - bubbleDragState.startY);
+          requestRender();
+        }
+        return;
       }
       if (panelDragLine) {
         const snapped = snapPanelDragPoint(panelDragLine.x1, panelDragLine.y1, wPt.x, wPt.y, ev.shiftKey);
@@ -12506,9 +12611,16 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       if (bubbleDragState) {
-        if (!bubbleDragState.moved) openBubbleEditor(bubbleDragState.bubble);
-        else { renderPlacedBubblesList(); scheduleSaveAndThumbs(); }
-        bubbleDragState = null; return;
+        const finishedDrag = bubbleDragState;
+        bubbleDragState = null;
+        if (!finishedDrag.moved) openBubbleEditor(finishedDrag.bubble);
+        else {
+          clearStrokeRenderCache();
+          renderPlacedBubblesList();
+          scheduleSaveAndThumbs([finishedDrag.pageIdx]);
+          requestRender();
+        }
+        return;
       }
       if (panelDragLine) { const { x1, y1, x2, y2 } = panelDragLine; panelDragLine = null; slicePanelsWithLine(x1, y1, x2, y2); requestRender(); return; }
       if (panelCreateDrag && panelCreateDrag.pointerId === ev.pointerId) {
