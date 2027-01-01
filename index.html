@@ -626,17 +626,27 @@
                 <span class="truncate">プロット・台本入力</span>
               </button>
               <div class="flex items-center gap-1 shrink-0">
-                <button type="button" id="btn-script-import-undo" class="hidden px-1.5 py-0.5 rounded-md bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/45 text-[9px] text-amber-200 font-semibold transition" title="逆取り込み前の台本テキストへ元に戻す">↩ 戻す</button>
-                <button type="button" id="btn-script-import-canvas" class="px-1.5 py-0.5 rounded-md bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/45 text-[9px] text-sky-200 font-semibold transition" title="キャンバス上の全ページの配置済みセリフをページ順・読む順で上の入力欄へ逆取り込み">⬆ 配置セリフ取込</button>
+                <button type="button" id="btn-script-import-undo" class="hidden px-1.5 py-0.5 rounded-md bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/45 text-[9px] text-amber-200 font-semibold transition" title="一括反映前の台本テキストへ元に戻す">↩ 戻す</button>
+                <span class="text-[9px] text-slate-500">／＝フキダシ内改行</span>
               </div>
             </div>
             <div id="script-input-body" class="space-y-1.5">
-              <textarea id="script-textarea" rows="4" placeholder="キャラA「ここが新しいネームスタジオか！」&#10;キャラB「必殺技《ひっさつわざ》や｜魔法《マジック》のようにルビも振れるよ」" class="w-full rounded-xl bg-[#151519] border border-[#3f3f46] p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400 resize-y max-h-48"></textarea>
-              <!-- Compact Ruby Insertion Bar for Plot/Script Input -->
+              <textarea id="script-textarea" rows="4" placeholder="キャラA「ここが新しい／ネームスタジオか！」&#10;キャラB「必殺技《ひっさつわざ》や｜魔法《マジック》も使えるよ」" class="w-full rounded-xl bg-[#151519] border border-[#3f3f46] p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400 resize-y max-h-48"></textarea>
+              <!-- Compact Ruby & Line-Break Insertion Bar for Plot/Script Input -->
               <div id="script-ruby-bar" class="flex items-center gap-1 bg-[#151519] border border-[#32323c] rounded-lg px-1.5 py-1">
-                <input id="script-ruby-base" type="text" placeholder="親文字" class="w-[38%] min-w-0 rounded bg-[#202028] border border-[#3a3a46] px-1.5 py-0.5 text-[10px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" title="ルビを振る親文字（台本内の文字を選択すると自動入力）" />
-                <input id="script-ruby-text" type="text" placeholder="ルビ" class="flex-1 min-w-0 rounded bg-[#202028] border border-[#3a3a46] px-1.5 py-0.5 text-[10px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" title="ふりがなを入力して「ルビ挿入」またはEnter" />
-                <button type="button" id="btn-script-ruby-insert" class="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold text-[10px] shrink-0 transition" title="カーソル位置または選択文字へ ｜親文字《ルビ》 を挿入">ルビ挿入</button>
+                <input id="script-ruby-base" type="text" placeholder="親文字" class="w-[30%] min-w-0 rounded bg-[#202028] border border-[#3a3a46] px-1.5 py-0.5 text-[10px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" title="ルビを振る親文字（台本内の文字を選択すると自動入力）" />
+                <input id="script-ruby-text" type="text" placeholder="ルビ" class="flex-1 min-w-0 rounded bg-[#202028] border border-[#3a3a46] px-1.5 py-0.5 text-[10px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" title="ふりがなを入力して「ルビ」またはEnter" />
+                <button type="button" id="btn-script-ruby-insert" class="px-1.5 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold text-[10px] shrink-0 transition" title="カーソル位置または選択文字へ ｜親文字《ルビ》 を挿入">ルビ</button>
+                <button type="button" id="btn-script-newline-insert" class="px-1.5 py-0.5 rounded bg-violet-600/85 hover:bg-violet-500 text-white font-semibold text-[10px] shrink-0 transition" title="フキダシ内の改行記号「／」をカーソル位置へ挿入（配置・反映時に改行へ変換されます）">↵ 改行</button>
+              </div>
+              <!-- Two-Way Batch Sync Buttons (Script <-> Placed Bubbles, preserving line breaks) -->
+              <div class="grid grid-cols-2 gap-1">
+                <button type="button" id="btn-script-push-placed" class="py-1 px-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/45 border border-emerald-500/45 text-emerald-200 font-semibold text-[10px] transition flex items-center justify-center gap-1" title="台本欄での修正内容を、紐付いている配置済みフキダシへ一括反映（／は改行として反映・Ctrl+Z可）">
+                  <span>⬇ 台本→配置反映</span>
+                </button>
+                <button type="button" id="btn-script-import-canvas" class="py-1 px-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/45 text-sky-200 font-semibold text-[10px] transition flex items-center justify-center gap-1" title="配置済みフキダシの修正内容を台本欄へ一括反映（改行は「／」で維持・話者名や未配置行も保持）">
+                  <span>⬆ 配置→台本反映</span>
+                </button>
               </div>
             </div>
           </div>
@@ -3360,6 +3370,25 @@
           panels: JSON.parse(JSON.stringify(pg.panels)),
           panelSplits: Array.isArray(pg.panelSplits) ? JSON.parse(JSON.stringify(pg.panelSplits)) : pg.panelSplits,
           bubbles: JSON.parse(JSON.stringify(pg.bubbles))
+        };
+      });
+      state.undoStack.push({ label, snapSlots });
+      if (state.undoStack.length > MAX_UNDO) state.undoStack.shift();
+      state.redoStack = [];
+      updateUndoButtons();
+    }
+
+    function pushUndoForBubbles(pageIndices, label = 'セリフ一括反映') {
+      if (!state.project || !Array.isArray(pageIndices) || !pageIndices.length) return;
+      clearStrokeRenderCache();
+      const uniqueIndices = Array.from(new Set(pageIndices)).filter(i => i >= 0 && i < state.project.pages.length);
+      if (!uniqueIndices.length) return;
+      const snapSlots = uniqueIndices.map(pageIdx => {
+        const pg = state.project.pages[pageIdx];
+        return {
+          pageIdx,
+          canvases: {},
+          bubbles: JSON.parse(JSON.stringify(pg.bubbles || []))
         };
       });
       state.undoStack.push({ label, snapSlots });
@@ -17476,44 +17505,343 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (btn) btn.classList.toggle('hidden', scriptImportUndoBackup === null);
     }
 
-    function importCanvasDialoguesToScript() {
-      if (!state.project) return;
-      const pages = state.project.pages || [];
-      const chunks = [];
-      let totalCount = 0;
+    const SCRIPT_LINE_BREAK_MARK = '／';
 
-      pages.forEach((pg, idx) => {
-        const sorted = sortBubblesMangaOrder(pg.bubbles || []);
-        if (!sorted.length) return;
-        const lines = [`=== P${idx + 1} ===`];
-        sorted.forEach((b) => {
-          totalCount++;
-          const oneLine = (b.text || 'セリフ')
-            .replace(/\r\n?/g, '\n')
-            .split('\n')
-            .map(s => s.trim())
-            .filter(Boolean)
-            .join('　');
-          lines.push(oneLine || 'セリフ');
+    function dialogueToScriptInline(text = '') {
+      const normalized = String(text || '')
+        .replace(/\r\n?/g, '\n')
+        .replace(/^\n+|\n+$/g, '');
+      if (!normalized.trim()) return 'セリフ';
+      return normalized
+        .split('\n')
+        .map(s => s.trim())
+        .join(SCRIPT_LINE_BREAK_MARK);
+    }
+
+    function extractDialogueFromScriptLine(rawLine = '') {
+      const trimmed = String(rawLine || '').trim();
+      let inner = trimmed;
+      const mSpeaker = trimmed.match(/^([^「\n]+)「([\s\S]*)」[^」]*$/);
+      const mBracket = trimmed.match(/^「([\s\S]*)」[^」]*$/);
+      if (mSpeaker) inner = mSpeaker[2];
+      else if (mBracket) inner = mBracket[1];
+      else inner = trimmed.replace(/^[^「]+「|」$/g, '');
+      const restored = inner.replace(/[／↵]/g, '\n').replace(/\r\n?/g, '\n');
+      return restored.trim() ? restored : 'セリフ';
+    }
+
+    function replaceDialogueInScriptLine(rawLine = '', nextInline = '') {
+      const str = String(rawLine || '');
+      const mSpeaker = str.match(/^(\s*[^「\n]+)「([\s\S]*)」([\s\S]*)$/);
+      if (mSpeaker) return `${mSpeaker[1]}「${nextInline}」${mSpeaker[3]}`;
+      const mBracket = str.match(/^(\s*)「([\s\S]*)」([\s\S]*)$/);
+      if (mBracket) return `${mBracket[1]}「${nextInline}」${mBracket[3]}`;
+      const lead = (str.match(/^\s*/) || [''])[0];
+      return `${lead}${nextInline}`;
+    }
+
+    function parseScriptDialogueEntries(scriptText = '') {
+      const rawLines = String(scriptText || '').replace(/\r\n?/g, '\n').split('\n');
+      const entries = [];
+      let nonEmptyIdx = 0;
+      let dialogueIdx = 0;
+      rawLines.forEach((raw, rawIdx) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return;
+        const curNonEmptyIdx = nonEmptyIdx++;
+        if (isScriptPageHeaderLine(trimmed)) return;
+        entries.push({
+          rawIdx,
+          nonEmptyIdx: curNonEmptyIdx,
+          dialogueIdx: dialogueIdx++,
+          rawLine: trimmed,
+          dialogueText: extractDialogueFromScriptLine(trimmed)
         });
-        chunks.push(lines.join('\n'));
       });
+      return { rawLines, entries };
+    }
 
-      if (!totalCount) {
-        showToast('キャンバス上に取り込むセリフがまだありません', 1800);
+    function resolveScriptEntryForBubble(bub, entries, usedRawIndices) {
+      const link = bub && bub.scriptLink;
+      if (!link || !entries.length) return null;
+
+      // 1. Direct match at recorded dialogueIdx when index is valid and not taken
+      if (Number.isInteger(link.dialogueIdx) && link.dialogueIdx >= 0 && link.dialogueIdx < entries.length) {
+        const cand = entries[link.dialogueIdx];
+        if (!usedRawIndices.has(cand.rawIdx)) {
+          // If line count changed and another line matches lastRawLine/lastDialogueText exactly, prefer the exact anchor
+          if (cand.rawLine === link.lastRawLine || cand.dialogueText === link.lastDialogueText) {
+            return cand;
+          }
+          const exactMatches = entries.filter(e => !usedRawIndices.has(e.rawIdx) && (e.rawLine === link.lastRawLine || e.dialogueText === link.lastDialogueText));
+          if (exactMatches.length === 1) {
+            return exactMatches[0];
+          }
+          return cand;
+        }
+      }
+
+      // 2. Fallback: exact text match (handles inserted/deleted lines above)
+      const exact = entries.find(e => !usedRawIndices.has(e.rawIdx) && (e.rawLine === link.lastRawLine || e.dialogueText === link.lastDialogueText));
+      if (exact) return exact;
+
+      return null;
+    }
+
+    function pushScriptEditsToPlacedBubbles() {
+      if (!state.project) return;
+      const { entries } = parseScriptDialogueEntries(state.project.script || '');
+      if (!entries.length) {
+        showToast('台本入力欄にセリフがありません', 1700);
         return;
       }
 
-      const nextScript = chunks.join('\n\n');
+      const linkedItems = [];
+      (state.project.pages || []).forEach((pg, pageIdx) => {
+        (pg.bubbles || []).forEach((bub) => {
+          if (bub && bub.scriptLink) {
+            linkedItems.push({ pageIdx, pg, bub });
+          }
+        });
+      });
+
+      if (!linkedItems.length) {
+        showToast('台本と紐付いたセリフがまだありません。先に「⬆ 配置→台本反映」か「📝 台本から配置」を実行してください', 2600);
+        return;
+      }
+
+      const usedRaw = new Set();
+      const pendingUpdates = [];
+
+      // First pass: anchor unchanged lines so shifted indices resolve accurately
+      const resolvedMap = new Map();
+      linkedItems.forEach((item) => {
+        const link = item.bub.scriptLink;
+        const exacts = entries.filter(e => !usedRaw.has(e.rawIdx) && (e.rawLine === link.lastRawLine || e.dialogueText === link.lastDialogueText));
+        if (exacts.length === 1) {
+          resolvedMap.set(item.bub.id, exacts[0]);
+          usedRaw.add(exacts[0].rawIdx);
+        }
+      });
+
+      // Second pass: resolve edited lines by dialogueIdx
+      linkedItems.forEach((item) => {
+        let entry = resolvedMap.get(item.bub.id) || null;
+        if (!entry) {
+          entry = resolveScriptEntryForBubble(item.bub, entries, usedRaw);
+          if (entry) {
+            resolvedMap.set(item.bub.id, entry);
+            usedRaw.add(entry.rawIdx);
+          }
+        }
+        if (!entry) return;
+        const curText = (item.bub.text || '').replace(/\r\n?/g, '\n');
+        if (curText !== entry.dialogueText) {
+          pendingUpdates.push({ ...item, entry });
+        } else {
+          // Keep link metadata fresh even if text is unchanged
+          item.bub.scriptLink = {
+            dialogueIdx: entry.dialogueIdx,
+            lastRawLine: entry.rawLine,
+            lastDialogueText: entry.dialogueText
+          };
+        }
+      });
+
+      if (!pendingUpdates.length) {
+        showToast(`紐付きセリフ ${linkedItems.length}件に変更はありませんでした`, 1600);
+        return;
+      }
+
+      const touchedPages = Array.from(new Set(pendingUpdates.map(u => u.pageIdx)));
+      pushUndoForBubbles(touchedPages, '台本→配置一括反映');
+
+      pendingUpdates.forEach(({ bub, entry }) => {
+        bub.text = entry.dialogueText;
+        bub.scriptLink = {
+          dialogueIdx: entry.dialogueIdx,
+          lastRawLine: entry.rawLine,
+          lastDialogueText: entry.dialogueText
+        };
+      });
+
+      clearStrokeRenderCache();
+      renderPlacedBubblesList({ force: true });
+      scheduleSaveAndThumbs(touchedPages);
+      requestRender();
+      showToast(`台本の修正を配置済みセリフ ${pendingUpdates.length}件へ一括反映しました（Ctrl+Zで戻せます）`, 2200);
+    }
+
+    function importCanvasDialoguesToScript() {
+      if (!state.project) return;
+      const pages = state.project.pages || [];
+      const allPlaced = [];
+      pages.forEach((pg, pageIdx) => {
+        const sorted = sortBubblesMangaOrder(pg.bubbles || []);
+        sorted.forEach((bub) => allPlaced.push({ pageIdx, pg, bub }));
+      });
+
+      if (!allPlaced.length) {
+        showToast('キャンバス上に反映するセリフがまだありません', 1800);
+        return;
+      }
+
       const prevScript = state.project.script || '';
-      if (prevScript.trim() && prevScript !== nextScript) {
+      const hasExistingScript = !!prevScript.trim();
+      let nextScript = '';
+      let updatedCount = 0;
+      let appendedCount = 0;
+
+      if (!hasExistingScript) {
+        // Fresh generation grouped by page, with ／ preserving line breaks
+        const chunks = [];
+        let dIdx = 0;
+        let nonEmptyIdx = 0;
+        const placedNonEmpty = [];
+
+        pages.forEach((pg, idx) => {
+          const sorted = sortBubblesMangaOrder(pg.bubbles || []);
+          if (!sorted.length) return;
+          const lines = [`=== P${idx + 1} ===`];
+          nonEmptyIdx++; // header line
+          sorted.forEach((b) => {
+            const inline = dialogueToScriptInline(b.text || 'セリフ');
+            lines.push(inline);
+            placedNonEmpty.push(nonEmptyIdx++);
+            b.scriptLink = {
+              dialogueIdx: dIdx++,
+              lastRawLine: inline,
+              lastDialogueText: extractDialogueFromScriptLine(inline)
+            };
+            appendedCount++;
+          });
+          chunks.push(lines.join('\n'));
+        });
+        nextScript = chunks.join('\n\n');
+        state.project.placedScriptLines = placedNonEmpty;
+      } else {
+        // Preserve speaker names, notes, and unplaced lines while updating linked lines & appending unlinked bubbles
+        const { rawLines, entries } = parseScriptDialogueEntries(prevScript);
+        const usedRaw = new Set();
+        const unlinkedByPage = new Map();
+        const linkedMap = new Map();
+
+        // Pass 1: anchor linked bubbles
+        allPlaced.forEach(({ pageIdx, bub }) => {
+          if (!bub.scriptLink) return;
+          const entry = resolveScriptEntryForBubble(bub, entries, usedRaw);
+          if (entry) {
+            usedRaw.add(entry.rawIdx);
+            linkedMap.set(bub.id, { pageIdx, bub, entry });
+          } else {
+            if (!unlinkedByPage.has(pageIdx)) unlinkedByPage.set(pageIdx, []);
+            unlinkedByPage.get(pageIdx).push(bub);
+          }
+        });
+
+        // Also collect bubbles without scriptLink
+        allPlaced.forEach(({ pageIdx, bub }) => {
+          if (bub.scriptLink) return;
+          // Try matching an unused existing line with identical text before appending
+          const curInline = dialogueToScriptInline(bub.text || 'セリフ');
+          const curNormText = extractDialogueFromScriptLine(curInline);
+          const match = entries.find(e => !usedRaw.has(e.rawIdx) && e.dialogueText === curNormText);
+          if (match) {
+            usedRaw.add(match.rawIdx);
+            linkedMap.set(bub.id, { pageIdx, bub, entry: match });
+          } else {
+            if (!unlinkedByPage.has(pageIdx)) unlinkedByPage.set(pageIdx, []);
+            unlinkedByPage.get(pageIdx).push(bub);
+          }
+        });
+
+        // Update linked rawLines in place (preserving speaker names & trailing notes)
+        const updatedRawIdxToBubble = new Map();
+        linkedMap.forEach(({ bub, entry }) => {
+          const nextInline = dialogueToScriptInline(bub.text || 'セリフ');
+          const nextRawLine = replaceDialogueInScriptLine(rawLines[entry.rawIdx], nextInline);
+          if (rawLines[entry.rawIdx] !== nextRawLine) {
+            rawLines[entry.rawIdx] = nextRawLine;
+            updatedCount++;
+          }
+          updatedRawIdxToBubble.set(entry.rawIdx, bub);
+        });
+
+        // Append unlinked bubbles under matching === P● === section (or new section at end)
+        const insertedBubbles = [];
+        const sortedPageKeys = Array.from(unlinkedByPage.keys()).sort((a, b) => a - b);
+        sortedPageKeys.forEach((pIdx) => {
+          const bubs = unlinkedByPage.get(pIdx) || [];
+          if (!bubs.length) return;
+          const pNum = pIdx + 1;
+          const headerRe = new RegExp(`^={2,}\\s*P\\s*${pNum}\\s*={2,}$`, 'i');
+          const headerPos = rawLines.findIndex(l => headerRe.test(l.trim()));
+          const newLines = bubs.map(b => dialogueToScriptInline(b.text || 'セリフ'));
+
+          if (headerPos >= 0) {
+            // Find end of this page section (before next === P● === header)
+            let insertAt = rawLines.length;
+            for (let i = headerPos + 1; i < rawLines.length; i++) {
+              if (isScriptPageHeaderLine(rawLines[i])) {
+                insertAt = i;
+                break;
+              }
+            }
+            // Insert before trailing blank lines of that section
+            while (insertAt > headerPos + 1 && !rawLines[insertAt - 1].trim()) {
+              insertAt--;
+            }
+            rawLines.splice(insertAt, 0, ...newLines);
+            // Shift rawIdx map keys after insertAt
+            const shifted = new Map();
+            updatedRawIdxToBubble.forEach((bVal, rIdx) => {
+              shifted.set(rIdx >= insertAt ? rIdx + newLines.length : rIdx, bVal);
+            });
+            updatedRawIdxToBubble.clear();
+            shifted.forEach((v, k) => updatedRawIdxToBubble.set(k, v));
+            bubs.forEach((b, off) => {
+              updatedRawIdxToBubble.set(insertAt + off, b);
+              insertedBubbles.push(b);
+            });
+          } else {
+            if (rawLines.length && rawLines[rawLines.length - 1].trim()) rawLines.push('');
+            rawLines.push(`=== P${pNum} ===`);
+            const startAt = rawLines.length;
+            rawLines.push(...newLines);
+            bubs.forEach((b, off) => {
+              updatedRawIdxToBubble.set(startAt + off, b);
+              insertedBubbles.push(b);
+            });
+          }
+          appendedCount += bubs.length;
+        });
+
+        nextScript = rawLines.join('\n');
+
+        // Re-index all dialogue entries and sync scriptLink & placedScriptLines cleanly
+        const reparsed = parseScriptDialogueEntries(nextScript);
+        const placedNonEmptySet = new Set(state.project.placedScriptLines || []);
+        reparsed.entries.forEach((e) => {
+          const b = updatedRawIdxToBubble.get(e.rawIdx);
+          if (b) {
+            b.scriptLink = {
+              dialogueIdx: e.dialogueIdx,
+              lastRawLine: e.rawLine,
+              lastDialogueText: e.dialogueText
+            };
+            placedNonEmptySet.add(e.nonEmptyIdx);
+          }
+        });
+        state.project.placedScriptLines = Array.from(placedNonEmptySet).sort((a, b) => a - b);
+      }
+
+      if (hasExistingScript && prevScript !== nextScript) {
         scriptImportUndoBackup = prevScript;
-      } else if (!prevScript.trim()) {
+      } else if (!hasExistingScript) {
         scriptImportUndoBackup = null;
       }
 
       state.project.script = nextScript;
-      state.project.placedScriptLines = [];
       const ta = $('#script-textarea');
       if (ta) ta.value = nextScript;
 
@@ -17528,13 +17856,19 @@ stageCanvas.addEventListener('pointerleave', () => {
 
       syncScriptImportUndoBtn();
       renderScriptLines();
+      renderPlacedBubblesList({ force: true });
       scheduleAutoSave();
-      showToast(
-        scriptImportUndoBackup !== null
-          ? `配置済みセリフ ${totalCount}件を台本欄へ取り込みました（「↩ 戻す」で元の台本を復元できます）`
-          : `配置済みセリフ ${totalCount}件を台本欄へ取り込みました`,
-        2400
-      );
+
+      if (!hasExistingScript) {
+        showToast(`配置済みセリフ ${appendedCount}件を台本欄へ取り込み・紐付けしました（改行は「／」で維持）`, 2400);
+      } else if (updatedCount === 0 && appendedCount === 0) {
+        showToast(`台本は最新です（配置済み ${allPlaced.length}件と紐付け済み）`, 1800);
+      } else {
+        const parts = [];
+        if (updatedCount > 0) parts.push(`更新 ${updatedCount}件`);
+        if (appendedCount > 0) parts.push(`新規追記 ${appendedCount}件`);
+        showToast(`配置済み→台本へ反映しました（${parts.join('・')} / 「↩ 戻す」可）`, 2400);
+      }
     }
 
     function restoreScriptBeforeImport() {
@@ -17803,6 +18137,7 @@ stageCanvas.addEventListener('pointerleave', () => {
               <div class="flex items-center justify-between gap-1 mb-1">
                 <div class="flex items-center gap-1 min-w-0 flex-wrap">
                   <span class="px-1 py-0.2 rounded bg-[#141419] font-mono text-[9px] text-slate-400">#${origIdx + 1}</span>
+                  ${bub.scriptLink ? '<span class="px-1 py-0.2 rounded bg-emerald-500/15 border border-emerald-400/35 text-[9px] text-emerald-300" title="台本入力欄と紐付け済み（一括反映の対象）">🔗</span>' : ''}
                   <span class="px-1 py-0.2 rounded bg-[#18181f] border border-[#34343f] text-[9px] text-slate-300">${isHoriz ? '横' : '縦'}</span>
                   ${bub.bold ? '<span class="px-1 py-0.2 rounded bg-amber-500/20 border border-amber-400/40 text-[9px] font-black text-amber-200">B</span>' : ''}
                   ${styleBadge ? `<span class="px-1 py-0.2 rounded border text-[9px] ${styleBadge.cls}">${styleBadge.text}</span>` : ''}
@@ -17907,6 +18242,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         empty.textContent = '上の「プロット・台本入力」にセリフを書くと、ここに1行ずつ抽出されます';
         list.appendChild(empty);
       } else {
+        let dialogueCounter = 0;
         allLines.forEach((line, idx) => {
           if (isScriptPageHeaderLine(line)) {
             if (hasQuery) return;
@@ -17916,6 +18252,7 @@ stageCanvas.addEventListener('pointerleave', () => {
             list.appendChild(div);
             return;
           }
+          const myDialogueIdx = dialogueCounter++;
           if (hasQuery && !matchesDialogueSearch(line, rawQ)) return;
           matchedCount++;
           const isPlaced = placed.has(idx), btn = document.createElement('button');
@@ -17924,11 +18261,17 @@ stageCanvas.addEventListener('pointerleave', () => {
           btn.onclick = () => {
             const pg = state.project.pages[state.currentPageIdx]; if (!pg) return;
             pushUndo('台本セリフ配置'); const preset = getPreset();
+            const extractedText = extractDialogueFromScriptLine(line);
             const newBub = {
               id: uid('bub'),
               x: preset.canvasW * 0.5,
               y: preset.canvasH * 0.35 + (pg.bubbles.length % 4) * 90,
-              text: line.replace(/^[^「]+「|」$/g, ''),
+              text: extractedText,
+              scriptLink: {
+                dialogueIdx: myDialogueIdx,
+                lastRawLine: line,
+                lastDialogueText: extractedText
+              },
               style: state.tools.bubble.style || 'oval',
               direction: state.tools.bubble.direction || 'vertical',
               align: state.tools.bubble.align || 'start',
@@ -20942,8 +21285,30 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           });
         }
 
+        const newlineBtn = $('#btn-script-newline-insert');
+        if (newlineBtn) {
+          newlineBtn.onclick = () => {
+            if (!ta || !state.project) return;
+            const curVal = ta.value;
+            const insStart = ta.selectionStart ?? lastSelStart ?? curVal.length;
+            const insEnd = ta.selectionEnd ?? lastSelEnd ?? curVal.length;
+            const mark = SCRIPT_LINE_BREAK_MARK;
+            ta.value = curVal.slice(0, insStart) + mark + curVal.slice(insEnd);
+            const caretPos = insStart + mark.length;
+            ta.focus();
+            ta.setSelectionRange(caretPos, caretPos);
+            lastSelStart = caretPos;
+            lastSelEnd = caretPos;
+            state.project.script = ta.value;
+            renderScriptLines();
+            scheduleAutoSave();
+          };
+        }
+
+        const pushPlacedBtn = $('#btn-script-push-placed');
         const importBtn = $('#btn-script-import-canvas');
         const importUndoBtn = $('#btn-script-import-undo');
+        if (pushPlacedBtn) pushPlacedBtn.onclick = pushScriptEditsToPlacedBubbles;
         if (importBtn) importBtn.onclick = importCanvasDialoguesToScript;
         if (importUndoBtn) importUndoBtn.onclick = restoreScriptBeforeImport;
         syncScriptImportUndoBtn();
