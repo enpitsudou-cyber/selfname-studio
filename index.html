@@ -23,14 +23,16 @@
     ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 999px; }
     ::-webkit-scrollbar-thumb:hover { background: #52525b; }
 
-    /* Independent layer & page list layouts + wide touch/pen-friendly vertical scrollbar */
+    /* Independent layer, page & script list layouts + wide touch/pen-friendly vertical scrollbar */
     #tab-layers:not(.hidden),
-    #tab-pages:not(.hidden) {
+    #tab-pages:not(.hidden),
+    #tab-script:not(.hidden) {
       display: flex;
       flex-direction: column;
     }
     #layer-list-drawing,
-    #page-list-scroll {
+    #page-list-scroll,
+    #script-lines-list {
       overscroll-behavior: contain;
       -webkit-overflow-scrolling: touch;
       scrollbar-gutter: stable;
@@ -38,40 +40,48 @@
       scrollbar-color: #64748b #141419;
     }
     #layer-list-drawing::-webkit-scrollbar,
-    #page-list-scroll::-webkit-scrollbar {
+    #page-list-scroll::-webkit-scrollbar,
+    #script-lines-list::-webkit-scrollbar {
       width: 13px;
     }
     #layer-list-drawing::-webkit-scrollbar-track,
-    #page-list-scroll::-webkit-scrollbar-track {
+    #page-list-scroll::-webkit-scrollbar-track,
+    #script-lines-list::-webkit-scrollbar-track {
       background: #141419;
       border-left: 1px solid #2b2b34;
       border-radius: 8px;
     }
     #layer-list-drawing::-webkit-scrollbar-thumb,
-    #page-list-scroll::-webkit-scrollbar-thumb {
+    #page-list-scroll::-webkit-scrollbar-thumb,
+    #script-lines-list::-webkit-scrollbar-thumb {
       background: #52525b;
       border-radius: 999px;
       border: 2px solid #141419;
       min-height: 44px;
     }
     #layer-list-drawing::-webkit-scrollbar-thumb:hover,
-    #page-list-scroll::-webkit-scrollbar-thumb:hover {
+    #page-list-scroll::-webkit-scrollbar-thumb:hover,
+    #script-lines-list::-webkit-scrollbar-thumb:hover {
       background: #38bdf8;
     }
     #layer-list-drawing::-webkit-scrollbar-thumb:active,
-    #page-list-scroll::-webkit-scrollbar-thumb:active {
+    #page-list-scroll::-webkit-scrollbar-thumb:active,
+    #script-lines-list::-webkit-scrollbar-thumb:active {
       background: #0ea5e9;
     }
     #layer-list-drawing.scrollbar-left,
-    #page-list-scroll.scrollbar-left {
+    #page-list-scroll.scrollbar-left,
+    #script-lines-list.scrollbar-left {
       direction: rtl;
     }
     #layer-list-drawing.scrollbar-left > *,
-    #page-list-scroll.scrollbar-left > * {
+    #page-list-scroll.scrollbar-left > *,
+    #script-lines-list.scrollbar-left > * {
       direction: ltr;
     }
     #layer-list-drawing.scrollbar-left::-webkit-scrollbar-track,
-    #page-list-scroll.scrollbar-left::-webkit-scrollbar-track {
+    #page-list-scroll.scrollbar-left::-webkit-scrollbar-track,
+    #script-lines-list.scrollbar-left::-webkit-scrollbar-track {
       border-left: none;
       border-right: 1px solid #2b2b34;
     }
@@ -513,18 +523,28 @@
         </div>
       </div>
 
-      <!-- TAB 2: SCRIPT & DIALOGUE PANEL -->
-      <div id="tab-script" class="hidden flex-1 overflow-y-auto p-2.5 flex flex-col gap-2.5">
-        <div>
-          <label class="block text-[11px] font-semibold text-slate-400 mb-1">プロット・台本（1行＝1セリフ・ルビ記法対応）</label>
-          <textarea id="script-textarea" rows="6" placeholder="キャラA「ここが新しいネームスタジオか！」&#10;キャラB「必殺技《ひっさつわざ》や｜魔法《マジック》のようにルビも振れるよ」" class="w-full rounded-xl bg-[#151519] border border-[#3f3f46] p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400 resize-y"></textarea>
+      <!-- TAB 2: SCRIPT & DIALOGUE PANEL (Fixed Top/Bottom + Independent Scrollable Dialogue List) -->
+      <div id="tab-script" class="hidden flex-1 min-h-0 overflow-hidden">
+        <!-- Fixed Top Script Input & Controls -->
+        <div id="script-top-dock" class="shrink-0 px-2.5 pt-2.5 pb-2 border-b border-[#34343c] bg-[#1c1c21] space-y-2">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 mb-1">プロット・台本（1行＝1セリフ・ルビ記法対応）</label>
+            <textarea id="script-textarea" rows="6" placeholder="キャラA「ここが新しいネームスタジオか！」&#10;キャラB「必殺技《ひっさつわざ》や｜魔法《マジック》のようにルビも振れるよ」" class="w-full rounded-xl bg-[#151519] border border-[#3f3f46] p-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400 resize-y max-h-52"></textarea>
+          </div>
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[11px] font-semibold text-slate-400 truncate">抽出セリフ（クリックで配置）</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="btn-script-sb-side" class="px-1.5 py-0.5 rounded-md bg-[#26262e] hover:bg-[#353540] border border-[#3f3f46] text-[9px] text-slate-300 font-semibold transition" title="抽出セリフ一覧の縦スクロールバーを右側／左側へ切り替え">バー:右 ▶</button>
+              <button id="btn-clear-placed" class="text-[10px] text-slate-400 hover:text-sky-300">配置済解除</button>
+            </div>
+          </div>
         </div>
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] font-semibold text-slate-400">抽出セリフ（クリックで現在ページに配置）</span>
-          <button id="btn-clear-placed" class="text-[10px] text-slate-400 hover:text-sky-300">配置済マーク解除</button>
-        </div>
-        <div id="script-lines-list" class="space-y-1.5 flex-1 overflow-y-auto"></div>
-        <div class="pt-2 border-t border-[#34343c] shrink-0">
+
+        <!-- Independent Scrollable Extracted Dialogue List -->
+        <div id="script-lines-list" class="flex-1 min-h-[100px] overflow-y-auto px-2 py-2 space-y-1.5 bg-[#17171c]"></div>
+
+        <!-- Fixed Bottom Export Dock -->
+        <div id="script-bottom-dock" class="shrink-0 px-2.5 py-2 border-t border-[#34343c] bg-[#1c1c21]">
           <button id="btn-script-export-txt" class="w-full py-2 px-3 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/40 text-amber-200 font-semibold text-xs transition">全ページ セリフ一覧を .txt 書き出し</button>
         </div>
       </div>
@@ -581,6 +601,25 @@
         <!-- Independent Scrollable Layer List -->
         <div id="layer-list-drawing" class="flex-1 min-h-[100px] overflow-y-auto px-2 py-2 space-y-2 bg-[#17171c]">
           <!-- Dynamic drawing layer, panel frame, & folder cards -->
+        </div>
+
+        <!-- Fixed Selected Layer / Folder Lock, Clear & Delete Bar (pinned below scroll list) -->
+        <div id="layers-selected-action-bar" class="shrink-0 border-t border-[#34343c] bg-[#1e1e24] px-2.5 py-2 space-y-1.5">
+          <div class="flex items-center justify-between gap-1.5 text-[10px]">
+            <span class="text-slate-400 shrink-0">選択中:</span>
+            <span id="lsa-target-label" class="font-bold text-sky-200 truncate flex-1 text-right">ペン入れ</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button type="button" id="btn-active-layer-lock" class="px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#26262e] hover:bg-[#353540] border-[#3f3f46] text-slate-200" title="選択中のレイヤー・フォルダ・コマ枠のロックを切替">
+              <span>🔓 ロック</span>
+            </button>
+            <button type="button" id="btn-active-layer-clear" class="px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#26262e] hover:bg-[#353540] border-[#3f3f46] text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed" title="選択中のレイヤーまたはフォルダ内の描画をクリア">
+              <span>🧹 クリア</span>
+            </button>
+            <button type="button" id="btn-active-layer-delete" class="px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/45 text-rose-200 disabled:opacity-35 disabled:cursor-not-allowed" title="選択中のレイヤーまたはフォルダを削除">
+              <span>🗑 削除</span>
+            </button>
+          </div>
         </div>
 
         <!-- Fixed Collapsible Bottom Display & Guide Dock -->
@@ -14597,7 +14636,7 @@ stageCanvas.addEventListener('pointerleave', () => {
                 }
               </div>
               <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
-                <button type="button" class="lyr-lock px-1.5 py-0.5 rounded-md border text-[10px] leading-none transition ${item.locked ? 'bg-rose-500/25 border-rose-400/75 text-rose-200 font-bold' : 'bg-[#1b1915] hover:bg-[#332e26] border-amber-500/30 text-slate-400 hover:text-amber-200'}" title="${item.locked ? 'コマ枠ロック中（クリックで解除）' : 'コマ枠をロック（誤操作防止）'}">${item.locked ? '🔒' : '🔓'}</button>
+                ${item.locked ? '<span class="px-1 py-0.5 rounded bg-rose-500/25 border border-rose-400/60 text-rose-200 text-[9px] leading-none font-bold shrink-0" title="ロック中（一覧下のロックボタンで解除）">🔒</span>' : ''}
                 <label class="flex items-center gap-1 text-[10px] text-amber-200/85 cursor-pointer shrink-0">
                   <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
                 </label>
@@ -14619,13 +14658,6 @@ stageCanvas.addEventListener('pointerleave', () => {
           `;
 
           card.onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; updateViewportHUD(); renderLayersPanel(); };
-          card.querySelector('.lyr-lock').onclick = (e) => {
-            e.stopPropagation();
-            item.locked = !item.locked;
-            if (item.locked) clearSelectedPanel();
-            updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); requestRender();
-            showToast(item.locked ? '🔒 コマ枠をロックしました' : '🔓 コマ枠のロックを解除しました', 1300);
-          };
           card.querySelector('.lyr-vis').onchange = (e) => {
             setPanelsVisible(e.target.checked);
             renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender();
@@ -14674,7 +14706,7 @@ stageCanvas.addEventListener('pointerleave', () => {
                 <span class="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[9px] font-mono shrink-0">${children.length}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
-                <button type="button" class="lyr-lock px-1.5 py-0.5 rounded-md border text-[10px] leading-none transition ${item.locked ? 'bg-rose-500/25 border-rose-400/75 text-rose-200 font-bold' : 'bg-[#1d1a16] hover:bg-[#352f28] border-amber-500/30 text-slate-400 hover:text-amber-200'}" title="${item.locked ? 'フォルダロック中（中のレイヤーも保護・クリックで解除）' : 'フォルダをロック（中のレイヤーもまとめて保護）'}">${item.locked ? '🔒' : '🔓'}</button>
+                ${item.locked ? '<span class="px-1 py-0.5 rounded bg-rose-500/25 border border-rose-400/60 text-rose-200 text-[9px] leading-none font-bold shrink-0" title="フォルダロック中（一覧下のロックボタンで解除）">🔒</span>' : ''}
                 <label class="flex items-center gap-1 text-[10px] text-amber-200/80 cursor-pointer shrink-0">
                   <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-amber-400 w-3.5 h-3.5" />表示
                 </label>
@@ -14701,8 +14733,6 @@ stageCanvas.addEventListener('pointerleave', () => {
               </div>
               <div class="flex items-center gap-1">
                 <button type="button" class="fld-ungroup px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-[10px]" title="フォルダを解除して中のレイヤーを外へ出す">解除</button>
-                <button type="button" class="fld-clr px-1.5 py-0.5 rounded bg-[#1d1a16] hover:bg-[#352f28] text-[10px] text-slate-300" title="フォルダ内をクリア">クリア</button>
-                <button type="button" class="fld-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300" title="フォルダを削除">削除</button>
               </div>
             </div>
           `;
@@ -14714,12 +14744,6 @@ stageCanvas.addEventListener('pointerleave', () => {
           nameInput.onfocus = () => { card.draggable = false; };
           nameInput.onblur = () => { card.draggable = !state.batchGroupMode; };
           nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); };
-          card.querySelector('.lyr-lock').onclick = (e) => {
-            e.stopPropagation();
-            item.locked = !item.locked;
-            updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
-            showToast(item.locked ? `🔒 フォルダ「${item.label}」と中身をロックしました` : `🔓 フォルダ「${item.label}」のロックを解除しました`, 1400);
-          };
           card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'pass-through'; updateViewportHUD(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
           card.querySelector('.lyr-clip').onchange = (e) => { if (isBottomRoot) return; item.clipping = e.target.checked; updateViewportHUD(); renderLayersPanel(); scheduleSaveAndThumbs([state.currentPageIdx]); requestRender(); };
@@ -14730,8 +14754,6 @@ stageCanvas.addEventListener('pointerleave', () => {
           card.querySelector('.lyr-dn').onclick = () => moveLayerOrFolder(item.id, 1);
           card.querySelector('.fld-add-child').onclick = () => { state.activeLayer = item.id; curPage.activeLayer = item.id; addCustomLayer(); };
           card.querySelector('.fld-ungroup').onclick = () => ungroupFolder(item.id);
-          card.querySelector('.fld-clr').onclick = () => clearFolderOnCurrentPage(item.id);
-          card.querySelector('.fld-del').onclick = () => deleteLayerFolder(item.id);
 
           attachLayerCardDnD(card, item);
           container.appendChild(card);
@@ -14786,19 +14808,7 @@ stageCanvas.addEventListener('pointerleave', () => {
               ${abovePanels ? '<span class="px-1 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[9px] font-semibold shrink-0" title="コマ枠より上に表示されます">枠上</span>' : ''}
             </div>
             <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
-              <button type="button" class="lyr-lock px-1.5 py-0.5 rounded-md border text-[10px] leading-none transition ${
-                isSelfLocked
-                  ? 'bg-rose-500/25 border-rose-400/75 text-rose-200 font-bold'
-                  : isParentLocked
-                    ? 'bg-amber-500/20 border-amber-400/55 text-amber-200'
-                    : 'bg-[#1c1c22] hover:bg-[#32323c] border-[#3f3f46] text-slate-400 hover:text-slate-200'
-              }" title="${
-                isSelfLocked
-                  ? 'レイヤーロック中（描画・消去・移動・削除を保護・クリックで解除）'
-                  : isParentLocked
-                    ? '親フォルダがロック中（クリックでこのレイヤーも個別ロック）'
-                    : 'レイヤーをロック（描画・消去・移動・削除を防止）'
-              }">${isEffLocked ? '🔒' : '🔓'}</button>
+              ${isEffLocked ? `<span class="px-1 py-0.5 rounded border text-[9px] leading-none font-bold shrink-0 ${isSelfLocked ? 'bg-rose-500/25 border-rose-400/60 text-rose-200' : 'bg-amber-500/20 border-amber-400/55 text-amber-200'}" title="${isSelfLocked ? 'ロック中（一覧下のロックボタンで解除）' : '親フォルダがロック中'}">🔒</span>` : ''}
               <label class="flex items-center gap-1 text-[10px] text-slate-400 cursor-pointer shrink-0">
                 <input type="checkbox" ${item.visible ? 'checked' : ''} class="lyr-vis accent-sky-400 w-3.5 h-3.5" />${parentHidden ? '親非表示' : '表示'}
               </label>
@@ -14838,10 +14848,6 @@ stageCanvas.addEventListener('pointerleave', () => {
                 : `<button type="button" class="lyr-out-fld px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-amber-200 text-[10px]" title="フォルダの外へ出す">外へ</button>`
               }
             </div>
-            <div class="flex items-center gap-1">
-              <button type="button" class="lyr-clr px-1.5 py-0.5 rounded bg-[#222227] hover:bg-[#35353d] text-[10px] ${isEffLocked ? 'opacity-40' : ''}">クリア</button>
-              ${canDelete ? `<button type="button" class="lyr-del px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[10px] text-rose-300 ${isEffLocked ? 'opacity-40' : ''}" title="このページからレイヤーを削除">削除</button>` : ''}
-            </div>
           </div>
         `;
 
@@ -14874,14 +14880,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         nameInput.onclick = (e) => e.stopPropagation();
         nameInput.onfocus = () => { card.draggable = false; };
         nameInput.onblur = () => { card.draggable = !state.batchGroupMode; };
-        nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; syncSpreadPartnerLayerProps(item.id); updateViewportHUD(); scheduleAutoSave(); };
-        card.querySelector('.lyr-lock').onclick = (e) => {
-          e.stopPropagation();
-          item.locked = !item.locked;
-          syncSpreadPartnerLayerProps(item.id);
-          updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
-          showToast(item.locked ? `🔒 「${item.label}」をロックしました` : `🔓 「${item.label}」のロックを解除しました`, 1300);
-        };
+        nameInput.onchange = (e) => { item.label = e.target.value.trim() || item.label; syncSpreadPartnerLayerProps(item.id); updateViewportHUD(); renderSelectedLayerActionBar(); scheduleAutoSave(); };
         card.querySelector('.lyr-vis').onchange = (e) => { item.visible = e.target.checked; const dirty = syncSpreadPartnerLayerProps(item.id); scheduleSaveAndThumbs(dirty); requestRender(); };
         card.querySelector('.lyr-blend').onchange = (e) => { item.blendMode = e.target.value || 'source-over'; const dirty = syncSpreadPartnerLayerProps(item.id); updateViewportHUD(); scheduleSaveAndThumbs(dirty); requestRender(); };
         card.querySelector('.lyr-wb').onchange = (e) => {
@@ -14909,15 +14908,187 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (wrapBtn) wrapBtn.onclick = () => addLayerFolder({ childIds: [item.id] });
         const outBtn = card.querySelector('.lyr-out-fld');
         if (outBtn) outBtn.onclick = () => removeLayerFromFolder(item.id);
-        card.querySelector('.lyr-clr').onclick = () => clearLayerOnCurrentPage(item.id);
-        const delBtn = card.querySelector('.lyr-del');
-        if (delBtn) delBtn.onclick = () => deleteCustomLayer(item.id);
 
         attachLayerCardDnD(card, item);
         container.appendChild(card);
       });
       enhanceRangeInputs(container);
       container.scrollTop = prevScrollTop;
+      renderSelectedLayerActionBar(curPage, defs, drawableCount);
+    }
+
+    function renderSelectedLayerActionBar(curPage = getCurrentPage(), defs = null, drawableCount = null) {
+      const targetLbl = $('#lsa-target-label');
+      const lockBtn = $('#btn-active-layer-lock');
+      const clearBtn = $('#btn-active-layer-clear');
+      const delBtn = $('#btn-active-layer-delete');
+      if (!curPage || !lockBtn || !clearBtn || !delBtn) return;
+
+      const listDefs = defs || getPageLayerDefs(curPage);
+      const drawCount = drawableCount != null ? drawableCount : listDefs.filter(d => isDrawableLayerDef(d)).length;
+      const item = listDefs.find(d => d.id === state.activeLayer) || listDefs.find(d => isDrawableLayerDef(d)) || listDefs[0];
+      if (!item) return;
+
+      const isPanels = isPanelsDef(item);
+      const isFolder = isFolderDef(item);
+      const parent = isDrawableLayerDef(item) ? getParentFolderDef(item, state.project, curPage) : null;
+      const isSelfLocked = !!item.locked;
+      const isParentLocked = !!(parent && parent.locked);
+      const isEffLocked = isSelfLocked || isParentLocked;
+      const isSpreadLyr = isSpreadSpanLayerDef(item);
+
+      if (targetLbl) {
+        if (isPanels) {
+          targetLbl.textContent = `📐 コマ枠${isSelfLocked ? ' [ロック中]' : ''}`;
+          targetLbl.className = `font-bold truncate flex-1 text-right ${isSelfLocked ? 'text-rose-200' : 'text-amber-200'}`;
+        } else if (isFolder) {
+          targetLbl.textContent = `📁 ${item.label}${isSelfLocked ? ' [ロック中]' : ''}`;
+          targetLbl.className = `font-bold truncate flex-1 text-right ${isSelfLocked ? 'text-rose-200' : 'text-amber-200'}`;
+        } else {
+          const prefix = isSpreadLyr ? '📖 ' : '';
+          const suffix = isSelfLocked ? ' [ロック中]' : (isParentLocked ? ' [親ロック中]' : '');
+          targetLbl.textContent = `${prefix}${item.label}${suffix}`;
+          targetLbl.className = `font-bold truncate flex-1 text-right ${
+            isSelfLocked ? 'text-rose-200' : isParentLocked ? 'text-amber-200' : isSpreadLyr ? 'text-cyan-200' : 'text-sky-200'
+          }`;
+        }
+      }
+
+      // Lock button state
+      if (isSelfLocked) {
+        lockBtn.innerHTML = '<span>🔒 解除</span>';
+        lockBtn.className = 'px-1.5 py-1.5 rounded-lg border text-[10px] font-bold whitespace-nowrap transition flex items-center justify-center gap-1 bg-rose-500/25 hover:bg-rose-500/40 border-rose-400/75 text-rose-100 shadow-sm';
+        lockBtn.title = `選択中の「${item.label}」のロックを解除`;
+      } else if (isParentLocked) {
+        lockBtn.innerHTML = '<span>🔒 親ロック</span>';
+        lockBtn.className = 'px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-amber-500/20 hover:bg-amber-500/35 border-amber-400/60 text-amber-200';
+        lockBtn.title = `親フォルダ「${parent.label}」がロック中です（親フォルダを選択して解除）`;
+      } else {
+        lockBtn.innerHTML = '<span>🔓 ロック</span>';
+        lockBtn.className = 'px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#26262e] hover:bg-[#353540] border-[#3f3f46] text-slate-200';
+        lockBtn.title = isFolder
+          ? `選択中のフォルダ「${item.label}」と中身をロック`
+          : isPanels
+            ? 'コマ枠をロック（誤操作防止）'
+            : `選択中のレイヤー「${item.label}」をロック`;
+      }
+
+      // Clear button state
+      if (isPanels) {
+        clearBtn.disabled = true;
+        clearBtn.innerHTML = '<span>🧹 不可</span>';
+        clearBtn.className = 'px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#222228] border-[#34343c] text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed';
+        clearBtn.title = 'コマ枠レイヤーはクリアできません';
+      } else if (isFolder) {
+        const kids = getFolderChildren(item.id, state.project, curPage);
+        const allKidsLocked = kids.length > 0 && kids.every(c => c.locked);
+        const blockedByLock = isSelfLocked || allKidsLocked;
+        clearBtn.disabled = false;
+        clearBtn.innerHTML = '<span>🧹 クリア</span>';
+        clearBtn.className = `px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#26262e] hover:bg-[#353540] border-[#3f3f46] text-slate-200 ${blockedByLock || kids.length === 0 ? 'opacity-45' : ''}`;
+        clearBtn.title = kids.length === 0
+          ? 'フォルダ内にレイヤーがありません'
+          : blockedByLock
+            ? 'ロック中のためクリアできません（先にロック解除）'
+            : `選択中のフォルダ「${item.label}」内の描画をクリア`;
+      } else {
+        clearBtn.disabled = false;
+        clearBtn.innerHTML = '<span>🧹 クリア</span>';
+        clearBtn.className = `px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#26262e] hover:bg-[#353540] border-[#3f3f46] text-slate-200 ${isEffLocked ? 'opacity-45' : ''}`;
+        clearBtn.title = isEffLocked
+          ? 'ロック中のためクリアできません（先にロック解除）'
+          : `選択中のレイヤー「${item.label}」の描画をクリア`;
+      }
+
+      // Delete button state
+      if (isPanels) {
+        delBtn.disabled = true;
+        delBtn.innerHTML = '<span>🗑 不可</span>';
+        delBtn.className = 'px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-[#222228] border-[#34343c] text-slate-500 disabled:opacity-40 disabled:cursor-not-allowed';
+        delBtn.title = 'コマ枠レイヤーは削除できません';
+      } else if (isFolder) {
+        const hasLockedChild = getFolderChildren(item.id, state.project, curPage).some(c => c.locked);
+        const blockedByLock = isSelfLocked || hasLockedChild;
+        delBtn.disabled = false;
+        delBtn.innerHTML = '<span>🗑 削除</span>';
+        delBtn.className = `px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/45 text-rose-200 ${blockedByLock ? 'opacity-45' : ''}`;
+        delBtn.title = blockedByLock ? 'ロック中のため削除できません（先にロック解除）' : `選択中のフォルダ「${item.label}」を削除`;
+      } else {
+        const canDelete = drawCount > 1;
+        delBtn.disabled = !canDelete;
+        delBtn.innerHTML = '<span>🗑 削除</span>';
+        delBtn.className = `px-1.5 py-1.5 rounded-lg border text-[10px] font-semibold whitespace-nowrap transition flex items-center justify-center gap-1 bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/45 text-rose-200 disabled:opacity-35 disabled:cursor-not-allowed ${isEffLocked && canDelete ? 'opacity-45' : ''}`;
+        delBtn.title = !canDelete
+          ? 'このページには最低1枚の描画レイヤーが必要です'
+          : isEffLocked
+            ? 'ロック中のため削除できません（先にロック解除）'
+            : `選択中のレイヤー「${item.label}」をこのページから削除`;
+      }
+    }
+
+    function toggleActiveLayerLock() {
+      const curPage = getCurrentPage();
+      if (!curPage) return;
+      const defs = getPageLayerDefs(curPage);
+      const item = defs.find(d => d.id === state.activeLayer);
+      if (!item) return;
+
+      if (isPanelsDef(item)) {
+        item.locked = !item.locked;
+        if (item.locked) clearSelectedPanel();
+        updateViewportHUD(); renderLayersPanel(); scheduleAutoSave(); requestRender();
+        showToast(item.locked ? '🔒 コマ枠をロックしました' : '🔓 コマ枠のロックを解除しました', 1300);
+        return;
+      }
+      if (isFolderDef(item)) {
+        item.locked = !item.locked;
+        updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
+        showToast(item.locked ? `🔒 フォルダ「${item.label}」と中身をロックしました` : `🔓 フォルダ「${item.label}」のロックを解除しました`, 1400);
+        return;
+      }
+      const parent = getParentFolderDef(item, state.project, curPage);
+      if (parent && parent.locked && !item.locked) {
+        showToast(`🔒 親フォルダ「${parent.label}」がロック中です。親フォルダを選択してロック解除してください`, 2200);
+        return;
+      }
+      item.locked = !item.locked;
+      syncSpreadPartnerLayerProps(item.id);
+      updateViewportHUD(); renderLayersPanel(); scheduleAutoSave();
+      showToast(item.locked ? `🔒 「${item.label}」をロックしました` : `🔓 「${item.label}」のロックを解除しました`, 1300);
+    }
+
+    function clearActiveLayerOrFolder() {
+      const curPage = getCurrentPage();
+      if (!curPage) return;
+      const defs = getPageLayerDefs(curPage);
+      const item = defs.find(d => d.id === state.activeLayer);
+      if (!item) return;
+      if (isPanelsDef(item)) {
+        showToast('コマ枠レイヤーはクリアできません', 1600);
+        return;
+      }
+      if (isFolderDef(item)) {
+        clearFolderOnCurrentPage(item.id);
+        return;
+      }
+      clearLayerOnCurrentPage(item.id);
+    }
+
+    function deleteActiveLayerOrFolder() {
+      const curPage = getCurrentPage();
+      if (!curPage) return;
+      const defs = getPageLayerDefs(curPage);
+      const item = defs.find(d => d.id === state.activeLayer);
+      if (!item) return;
+      if (isPanelsDef(item)) {
+        showToast('コマ枠レイヤーは削除できません', 1600);
+        return;
+      }
+      if (isFolderDef(item)) {
+        deleteLayerFolder(item.id);
+        return;
+      }
+      deleteCustomLayer(item.id);
     }
 
     function attachLayerCardDnD(card, item) {
@@ -16537,7 +16708,8 @@ stageCanvas.addEventListener('pointerleave', () => {
     }
 
     function renderScriptLines() {
-      const list = $('#script-lines-list'); if (!state.project) return;
+      const list = $('#script-lines-list'); if (!state.project || !list) return;
+      const prevScrollTop = list.scrollTop;
       const lines = (state.project.script || '').split('\n').map(s => s.trim()).filter(Boolean);
       const placed = new Set(state.project.placedScriptLines || []);
       list.innerHTML = '';
@@ -16569,6 +16741,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         };
         list.appendChild(btn);
       });
+      list.scrollTop = prevScrollTop;
     }
 
     function openBubbleEditor(bubble) {
@@ -19379,6 +19552,36 @@ _thumbPageId: pages[0] ? pages[0].id : '',
           };
         }
         syncPageSbSide();
+
+        // Script dialogue list scrollbar position toggle (right / left)
+        const SCRIPT_SB_SIDE_KEY = 'mbns_script_sb_side_v1';
+        const scriptListEl = $('#script-lines-list');
+        const scriptSbBtn = $('#btn-script-sb-side');
+        let scriptSbSide = 'right';
+        try {
+          const savedScriptSb = localStorage.getItem(SCRIPT_SB_SIDE_KEY);
+          if (savedScriptSb === 'left' || savedScriptSb === 'right') scriptSbSide = savedScriptSb;
+          else if (sbSide === 'left') scriptSbSide = 'left';
+        } catch (_) {}
+        const syncScriptSbSide = () => {
+          const isLeft = scriptSbSide === 'left';
+          if (scriptListEl) scriptListEl.classList.toggle('scrollbar-left', isLeft);
+          if (scriptSbBtn) {
+            scriptSbBtn.textContent = isLeft ? '◀ バー:左' : 'バー:右 ▶';
+            scriptSbBtn.className = isLeft
+              ? 'px-1.5 py-0.5 rounded-md bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/55 text-[9px] text-sky-200 font-semibold transition'
+              : 'px-1.5 py-0.5 rounded-md bg-[#26262e] hover:bg-[#353540] border border-[#3f3f46] text-[9px] text-slate-300 font-semibold transition';
+          }
+        };
+        if (scriptSbBtn) {
+          scriptSbBtn.onclick = () => {
+            scriptSbSide = scriptSbSide === 'left' ? 'right' : 'left';
+            try { localStorage.setItem(SCRIPT_SB_SIDE_KEY, scriptSbSide); } catch (_) {}
+            syncScriptSbSide();
+            showToast(scriptSbSide === 'left' ? '抽出セリフ一覧の縦スクロールバーを左側に配置しました' : '抽出セリフ一覧の縦スクロールバーを右側に配置しました', 1500);
+          };
+        }
+        syncScriptSbSide();
       })();
 
       $$('#pg-thumb-size-group .pg-size-btn').forEach(btn => {
@@ -19410,6 +19613,12 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       if (addSpreadBtn) addSpreadBtn.onclick = () => addSpreadSpanLayer({ abovePanels: false });
       $('#btn-add-layer').onclick = addCustomLayer;
       $('#btn-add-folder').onclick = () => addLayerFolder();
+      const activeLockBtn = $('#btn-active-layer-lock');
+      if (activeLockBtn) activeLockBtn.onclick = toggleActiveLayerLock;
+      const activeClearBtn = $('#btn-active-layer-clear');
+      if (activeClearBtn) activeClearBtn.onclick = clearActiveLayerOrFolder;
+      const activeDelBtn = $('#btn-active-layer-delete');
+      if (activeDelBtn) activeDelBtn.onclick = deleteActiveLayerOrFolder;
       $('#btn-group-select-mode').onclick = () => setBatchGroupMode(!state.batchGroupMode);
       $('#btn-batch-cancel').onclick = () => setBatchGroupMode(false);
       $('#btn-batch-commit').onclick = () => {
