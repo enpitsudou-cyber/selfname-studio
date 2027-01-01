@@ -3535,6 +3535,48 @@
       ctx.restore();
     }
 
+    function isWorldPointInOutsideZoomMargin(wPt) {
+      if (!wPt || !state.project) return false;
+      const layout = getActiveLayout();
+      if (!layout || !layout.totalW || !layout.totalH) return false;
+      const pad = 6 / Math.max(0.15, state.view.scale || 1);
+      return (
+        wPt.x < -pad ||
+        wPt.x > layout.totalW + pad ||
+        wPt.y < -pad ||
+        wPt.y > layout.totalH + pad
+      );
+    }
+
+    function drawCanvasZoomOverlay(ctx) {
+      if (!gestureState || !gestureState.zoomOnly) return;
+      const container = $('#stage-container');
+      if (!container) return;
+      const cx = (container.clientWidth - CANVAS_SB_SIZE) * 0.5;
+      const cy = Math.max(54, (container.clientHeight - CANVAS_SB_SIZE) * 0.14);
+      const pct = Math.round((state.view.scale || 1) * 100);
+      const label = `🔍 余白ドラッグ拡大縮小: ${pct}%（上:拡大 / 下:縮小）`;
+
+      ctx.save();
+      ctx.font = '600 12px "Inter", "Noto Sans JP", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const bw = tw + 22, bh = 28;
+      const bx = cx - bw * 0.5, by = cy - bh * 0.5;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 8);
+      else ctx.rect(bx, by, bw, bh);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, cx, cy);
+      ctx.restore();
+    }
+
     function isLayerInClippingGroup(defsBottomUp, layerId) {
       const idx = defsBottomUp.findIndex(l => l.id === layerId);
       if (idx < 0) return true;
@@ -5751,6 +5793,7 @@
       drawHoverCursor(stageCtx);
       drawEyedropperLoupe(stageCtx);
       drawCanvasRotateOverlay(stageCtx);
+      drawCanvasZoomOverlay(stageCtx);
       syncCanvasScrollbars();
     }
 
@@ -11628,6 +11671,29 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       if (tool === 'fill') { performFloodFill(wPt); return; }
 
+      // Outside-paper dark margin vertical drag -> smooth zoom (Up: zoom in, Down: zoom out)
+      if (isWorldPointInOutsideZoomMargin(wPt)) {
+        const container = $('#stage-container');
+        const anchorX = container ? Math.max(1, container.clientWidth - CANVAS_SB_SIZE) * 0.5 : state.view.x;
+        const anchorY = container ? Math.max(1, container.clientHeight - CANVAS_SB_SIZE) * 0.5 : state.view.y;
+        gestureState = {
+          zoomOnly: true,
+          pointerId: ev.pointerId,
+          startX: pos.x,
+          startY: pos.y,
+          anchorX,
+          anchorY,
+          origScale: state.view.scale || 1,
+          origX: state.view.x,
+          origY: state.view.y
+        };
+        hoverCursor.visible = false;
+        updateHoverCursorDOM();
+        updateCanvasCursor();
+        requestRender();
+        return;
+      }
+
       const isStylusEraser = isPen && (ev.button === 5 || (ev.buttons & 32) !== 0);
       const isToneErase = (!isStylusEraser && tool === 'tone' && state.tools.tone.mode === 'erase');
       const isEraser = (tool === 'eraser' || isToneErase || isStylusEraser);
@@ -11854,13 +11920,25 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         return;
       }
 
+      if (gestureState && gestureState.zoomOnly && gestureState.pointerId === ev.pointerId) {
+        const dy = gestureState.startY - pos.y;
+        const nextScale = Math.max(0.1, Math.min(5.0, gestureState.origScale * Math.exp(dy * 0.0065)));
+        const ratio = nextScale / Math.max(0.05, gestureState.origScale);
+        state.view.scale = nextScale;
+        state.view.x = gestureState.anchorX - (gestureState.anchorX - gestureState.origX) * ratio;
+        state.view.y = gestureState.anchorY - (gestureState.anchorY - gestureState.origY) * ratio;
+        updateViewportHUD();
+        requestRender();
+        return;
+      }
+
       if (gestureState && gestureState.panOnly && gestureState.pointerId === ev.pointerId) {
         state.view.x = gestureState.origX + (pos.x - gestureState.startX); state.view.y = gestureState.origY + (pos.y - gestureState.startY);
         requestRender(); return;
       }
 
       const touchPointers = Array.from(activePointers.values()).filter(p => p.pointerType === 'touch');
-      if (touchPointers.length >= 2 && gestureState && !gestureState.panOnly && !gestureState.rotateOnly) {
+      if (touchPointers.length >= 2 && gestureState && !gestureState.panOnly && !gestureState.rotateOnly && !gestureState.zoomOnly) {
         const dist = Math.hypot(touchPointers[1].x - touchPointers[0].x, touchPointers[1].y - touchPointers[0].y);
         const midX = (touchPointers[0].x + touchPointers[1].x) / 2, midY = (touchPointers[0].y + touchPointers[1].y) / 2;
         const ang = Math.atan2(touchPointers[1].y - touchPointers[0].y, touchPointers[1].x - touchPointers[0].x);
@@ -12327,6 +12405,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         requestRender();
         return;
       }
+      if (gestureState && gestureState.zoomOnly && gestureState.pointerId === ev.pointerId) {
+        gestureState = null;
+        updateCanvasCursor();
+        requestRender();
+        return;
+      }
       if (gestureState && gestureState.panOnly && gestureState.pointerId === ev.pointerId) {
         gestureState = null;
         updateCanvasCursor();
@@ -12334,7 +12418,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       const remainingTouches = Array.from(activePointers.values()).filter(p => p.pointerType === 'touch').length;
-      if (gestureState && !gestureState.panOnly && !gestureState.rotateOnly && remainingTouches === 0) {
+      if (gestureState && !gestureState.panOnly && !gestureState.rotateOnly && !gestureState.zoomOnly && remainingTouches === 0) {
         const dt = Date.now() - gestureState.startTime;
         if (!gestureState.moved && dt < 280) {
           if (gestureState.maxCount === 2) performUndo();
@@ -12612,6 +12696,7 @@ stageCanvas.addEventListener('pointerleave', () => {
     }
 
     function updateCanvasCursor() {
+      if (gestureState && gestureState.zoomOnly) { stageCanvas.style.cursor = 'ns-resize'; return; }
       if (gestureState && (gestureState.panOnly || gestureState.rotateOnly)) { stageCanvas.style.cursor = 'grabbing'; return; }
       if (rotateKeyHeld || spaceKeyHeld) { stageCanvas.style.cursor = 'grab'; return; }
       if (state.snap.pickMode) { stageCanvas.style.cursor = 'crosshair'; return; }
