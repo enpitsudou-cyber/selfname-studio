@@ -3885,7 +3885,114 @@
       };
     }
 
-    function clearStrokeRenderCache() { strokeRenderCache = null; _strokeCacheEpoch++; }
+    let _stageStaticCache = null;
+    let _staticLayersScratch = null;
+    let _staticTopScratch = null;
+
+    function getStaticStageCanvas(isLayers, w, h) {
+      let c = isLayers ? _staticLayersScratch : _staticTopScratch;
+      if (!c) {
+        c = createLayerCanvas(w, h);
+        if (isLayers) _staticLayersScratch = c; else _staticTopScratch = c;
+      } else if (c.width !== w || c.height !== h) {
+        c.width = w; c.height = h;
+      }
+      return c;
+    }
+
+    function clearStageStaticCache() { _stageStaticCache = null; }
+
+    function clearStrokeRenderCache() { strokeRenderCache = null; _stageStaticCache = null; _strokeCacheEpoch++; }
+
+    function getOrBuildStageStaticCache(preset, layout, spreadW, spreadH, showGhostMask) {
+      if (!state.project || !layout || !layout.slots || !layout.slots.length) return null;
+      const cacheKey = [
+        _strokeCacheEpoch,
+        state.project.id || '',
+        layout.isTrimAligned ? 'TRIM0' : 'PAPER',
+        spreadW, spreadH, showGhostMask ? 1 : 0,
+        layout.slots.map(s => {
+          const pg = state.project.pages[s.pageIdx];
+          const pDefs = getPageLayerDefs(pg);
+          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.direction || 'v'},${b.align || 'start'},${b.bold ? 1 : 0},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.parentId || ''}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
+        }).join('|'),
+        state.layers.paper.visible ? 1 : 0,
+        state.layers.bubbles.visible ? 1 : 0,
+        state.layers.guides.visible ? 1 : 0,
+        state.selectedBubble ? state.selectedBubble.id : '',
+        JSON.stringify(state.guides || {})
+      ].join('##');
+
+      if (_stageStaticCache && _stageStaticCache.key === cacheKey) return _stageStaticCache;
+
+      const layersCanvas = getStaticStageCanvas(true, spreadW, spreadH);
+      const lCtx = layersCanvas.getContext('2d');
+      lCtx.clearRect(0, 0, spreadW, spreadH);
+
+      for (const slot of layout.slots) {
+        const page = state.project.pages[slot.pageIdx];
+        const pageDefsBottomUp = [...getPageLayerDefs(page)].reverse();
+        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+        lCtx.save();
+        lCtx.beginPath();
+        lCtx.rect(scx, 0, scw, slot.h);
+        lCtx.clip();
+        lCtx.translate(slot.offsetX, 0);
+
+        lCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
+        lCtx.fillRect(0, 0, slot.w, slot.h);
+
+        compositeDrawingLayers(lCtx, pageDefsBottomUp, slot.w, slot.h, (tCtx, lyr) => {
+          if (isPanelsDef(lyr)) {
+            drawPanelBorders(tCtx, page, 0, { showGhostMask });
+            return;
+          }
+          const srcC = page.canvases && page.canvases[lyr.id];
+          if (!srcC) return;
+          if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, srcC, 0, lyr.whiteBorderWidth || 6);
+          else tCtx.drawImage(srcC, 0, 0);
+        });
+        lCtx.restore();
+      }
+
+      const topCanvas = getStaticStageCanvas(false, spreadW, spreadH);
+      const tCtx = topCanvas.getContext('2d');
+      tCtx.clearRect(0, 0, spreadW, spreadH);
+
+      if (state.layers.bubbles.visible) {
+        for (const slot of layout.slots) {
+          const page = state.project.pages[slot.pageIdx];
+          tCtx.save();
+          tCtx.translate(slot.offsetX, 0);
+          for (const b of (page.bubbles || [])) drawSpeechBubble(tCtx, b, state.selectedBubble === b);
+          tCtx.restore();
+        }
+      }
+      if (state.layers.guides.visible) {
+        const isSpread = layout.slots.length === 2;
+        for (const slot of layout.slots) {
+          drawManuscriptGuides(tCtx, preset, slot.offsetX, {
+            pageIdx: slot.pageIdx,
+            isSpread,
+            spreadSide: slot.side,
+            trimAligned: !!layout.isTrimAligned
+          });
+        }
+      }
+      if (layout.slots.length === 2) {
+        const foldX = layout.seamX || preset.canvasW;
+        const halfBand = layout.isTrimAligned ? 16 : 24;
+        const grad = tCtx.createLinearGradient(foldX - halfBand, 0, foldX + halfBand, 0);
+        grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+        grad.addColorStop(0.5, layout.isTrimAligned ? 'rgba(15, 23, 42, 0.11)' : 'rgba(15, 23, 42, 0.16)');
+        grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        tCtx.fillStyle = grad;
+        tCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
+      }
+
+      _stageStaticCache = { key: cacheKey, layersCanvas, topCanvas };
+      return _stageStaticCache;
+    }
 
     function buildBubbleDragCache(draggedBubble) {
       if (!state.project || !draggedBubble) return null;
@@ -5526,9 +5633,11 @@
           if (clipR) blitSubRect(destCtx, baseC, 0, clipR.x, clipR.y, clipR.w, clipR.h);
           else destCtx.drawImage(baseC, 0, 0);
         } else {
-          const c = ensurePageLayerCanvas(page, lyr.id, preset);
-          if (clipR) blitSubRect(destCtx, c, 0, clipR.x, clipR.y, clipR.w, clipR.h);
-          else destCtx.drawImage(c, 0, 0);
+          const c = page.canvases && page.canvases[lyr.id];
+          if (c) {
+            if (clipR) blitSubRect(destCtx, c, 0, clipR.x, clipR.y, clipR.w, clipR.h);
+            else destCtx.drawImage(c, 0, 0);
+          }
         }
 
         if (strokeForThisSlot && activeStroke.isTone && activeStroke.previewCanvas && activeStroke.layerKey === lyr.id) {
@@ -5732,6 +5841,12 @@
         return;
       }
 
+      if (activeStroke && activeStroke._previewDirty) {
+        activeStroke._previewDirty = false;
+        if (activeStroke.isFillPen) renderActiveFillPenPreview(activeStroke);
+        else if (activeStroke.isBubblePen) renderActiveBubblePenPreview(activeStroke, layout);
+      }
+
       if (cacheMatchesStroke) {
         activeStroke._needsFullRender = false;
         activeStroke._dirty = null;
@@ -5795,28 +5910,40 @@
       if (activeStroke) applyWandMaskToPreview(activeStroke);
       const showGhostMask = state.activeTool === 'panel' && state.tools.panel.mode === 'mask';
 
-      // Render EACH page slot 100% independently using its own page.layerDefs
-      for (const slot of layout.slots) {
-        const page = state.project.pages[slot.pageIdx];
-        const pageDefsBottomUp = [...getPageLayerDefs(page)].reverse();
-        const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
-        stageCtx.save();
-        stageCtx.beginPath();
-        stageCtx.rect(scx, 0, scw, slot.h);
-        stageCtx.clip();
-        stageCtx.translate(slot.offsetX, 0);
+      const canUseStaticCache = !!(
+        !activeStroke && !panelMaskStroke && !layerMoveState && !bubbleDragState && !panelEditOp &&
+        (shapeDragState || selectDragState || gradientDragState || state.lasso || panelDragLine || panelCreateDrag || hoverDeletePanel || snapDragState || gestureState || _canvasSbDrag)
+      );
+      const staticCache = canUseStaticCache
+        ? getOrBuildStageStaticCache(preset, layout, spreadW, spreadH, showGhostMask)
+        : null;
 
-        stageCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
-        stageCtx.fillRect(0, 0, slot.w, slot.h);
+      if (staticCache) {
+        stageCtx.drawImage(staticCache.layersCanvas, 0, 0);
+      } else {
+        // Render EACH page slot 100% independently using its own page.layerDefs
+        for (const slot of layout.slots) {
+          const page = state.project.pages[slot.pageIdx];
+          const pageDefsBottomUp = [...getPageLayerDefs(page)].reverse();
+          const scx = slot.clipX ?? slot.offsetX, scw = slot.clipW ?? slot.w;
+          stageCtx.save();
+          stageCtx.beginPath();
+          stageCtx.rect(scx, 0, scw, slot.h);
+          stageCtx.clip();
+          stageCtx.translate(slot.offsetX, 0);
 
-        compositeDrawingLayers(stageCtx, pageDefsBottomUp, slot.w, slot.h, (tCtx, lyr) => {
-          if (isPanelsDef(lyr)) {
-            drawPanelBorders(tCtx, page, 0, { showGhostMask });
-            return;
-          }
-          drawSlotDrawableLayerWithActiveStroke(tCtx, lyr, slot, page, preset, null);
-        });
-        stageCtx.restore();
+          stageCtx.fillStyle = state.layers.paper.visible ? '#ffffff' : '#94a3b8';
+          stageCtx.fillRect(0, 0, slot.w, slot.h);
+
+          compositeDrawingLayers(stageCtx, pageDefsBottomUp, slot.w, slot.h, (tCtx, lyr) => {
+            if (isPanelsDef(lyr)) {
+              drawPanelBorders(tCtx, page, 0, { showGhostMask });
+              return;
+            }
+            drawSlotDrawableLayerWithActiveStroke(tCtx, lyr, slot, page, preset, null);
+          });
+          stageCtx.restore();
+        }
       }
 
       const defsBottomUp = [...getLayerDefs()].reverse();
@@ -5907,34 +6034,38 @@
         }
       }
 
-      if (state.layers.bubbles.visible) {
-        for (const slot of layout.slots) {
-          const page = state.project.pages[slot.pageIdx];
-          stageCtx.save(); stageCtx.translate(slot.offsetX, 0);
-          for (const b of (page.bubbles || [])) drawSpeechBubble(stageCtx, b, state.selectedBubble === b);
-          stageCtx.restore();
+      if (staticCache) {
+        stageCtx.drawImage(staticCache.topCanvas, 0, 0);
+      } else {
+        if (state.layers.bubbles.visible) {
+          for (const slot of layout.slots) {
+            const page = state.project.pages[slot.pageIdx];
+            stageCtx.save(); stageCtx.translate(slot.offsetX, 0);
+            for (const b of (page.bubbles || [])) drawSpeechBubble(stageCtx, b, state.selectedBubble === b);
+            stageCtx.restore();
+          }
         }
-      }
-      if (state.layers.guides.visible) {
-        const isSpread = layout.slots.length === 2;
-        for (const slot of layout.slots) {
-          drawManuscriptGuides(stageCtx, preset, slot.offsetX, {
-            pageIdx: slot.pageIdx,
-            isSpread,
-            spreadSide: slot.side,
-            trimAligned: !!layout.isTrimAligned
-          });
+        if (state.layers.guides.visible) {
+          const isSpread = layout.slots.length === 2;
+          for (const slot of layout.slots) {
+            drawManuscriptGuides(stageCtx, preset, slot.offsetX, {
+              pageIdx: slot.pageIdx,
+              isSpread,
+              spreadSide: slot.side,
+              trimAligned: !!layout.isTrimAligned
+            });
+          }
         }
-      }
-      if (layout.slots.length === 2) {
-        const foldX = layout.seamX || preset.canvasW;
-        const halfBand = layout.isTrimAligned ? 16 : 24;
-        const grad = stageCtx.createLinearGradient(foldX - halfBand, 0, foldX + halfBand, 0);
-        grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-        grad.addColorStop(0.5, layout.isTrimAligned ? 'rgba(15, 23, 42, 0.11)' : 'rgba(15, 23, 42, 0.16)');
-        grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
-        stageCtx.fillStyle = grad;
-        stageCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
+        if (layout.slots.length === 2) {
+          const foldX = layout.seamX || preset.canvasW;
+          const halfBand = layout.isTrimAligned ? 16 : 24;
+          const grad = stageCtx.createLinearGradient(foldX - halfBand, 0, foldX + halfBand, 0);
+          grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+          grad.addColorStop(0.5, layout.isTrimAligned ? 'rgba(15, 23, 42, 0.11)' : 'rgba(15, 23, 42, 0.16)');
+          grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+          stageCtx.fillStyle = grad;
+          stageCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
+        }
       }
 
       drawSnapGuides(stageCtx, layout);
@@ -9224,7 +9355,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       return shape === 'radial' ? '円形' : shape === 'reflected' ? '反射' : '線形';
     }
 
-    function renderGradientToCanvas(targetCanvas, drag, layout, cfg = state.tools.gradient) {
+    function renderGradientToCanvas(targetCanvas, drag, layout, cfg = state.tools.gradient, isPreview = false) {
       const ctx = targetCanvas.getContext('2d');
       const w = targetCanvas.width, h = targetCanvas.height;
       ctx.clearRect(0, 0, w, h);
@@ -9273,7 +9404,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       if (cfg.renderStyle === 'halftone') {
-        const pitch = Math.max(6, Math.min(28, Number(cfg.halftonePitch) || 12));
+        const basePitch = Math.max(6, Math.min(28, Number(cfg.halftonePitch) || 12));
+        const areaPx = Math.max(1, (rx1 - rx0) * (ry1 - ry0));
+        const pitch = isPreview ? Math.max(basePitch, Math.ceil(Math.sqrt(areaPx / 1200))) : basePitch;
         const halfP = pitch * 0.5;
         const maxR = pitch * 0.56;
         const ux = dx / dist, uy = dy / dist;
@@ -9359,7 +9492,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       if (dist >= 2) {
         const scratch = getGradientScratchCanvas(layout.totalW, layout.totalH);
-        if (renderGradientToCanvas(scratch, drag, layout, cfg)) {
+        if (renderGradientToCanvas(scratch, drag, layout, cfg, true)) {
           ctx.save();
           ctx.globalAlpha = Math.max(0.05, Math.min(1, cfg.opacity ?? 0.85));
           ctx.drawImage(scratch, 0, 0);
@@ -9648,8 +9781,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       const hasWandMask = !!(state.wandSelection && state.wandSelection.w === layout.totalW && state.wandSelection.h === layout.totalH);
 
       if (hasWandMask) {
-        const temp = createLayerCanvas(layout.totalW, layout.totalH);
+        const temp = getClipScratchCanvas('SHAPE_MASK_PREV', layout.totalW, layout.totalH);
         const tCtx = temp.getContext('2d');
+        tCtx.clearRect(0, 0, temp.width, temp.height);
         drawShapeGeometry(tCtx, coords, cfg);
         tCtx.save();
         tCtx.globalCompositeOperation = 'destination-in';
@@ -12145,7 +12279,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             const last = pts[pts.length - 1];
             if (Math.hypot(wNow.x - last.x, wNow.y - last.y) >= 2) pts.push(wNow);
           }
-          renderActiveFillPenPreview(activeStroke);
+          activeStroke._previewDirty = true;
           requestRender(); return;
         }
         if (activeStroke.isBubblePen) {
@@ -12161,7 +12295,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             const last = pts[pts.length - 1];
             if (Math.hypot(wNow.x - last.x, wNow.y - last.y) >= 3) pts.push(wNow);
           }
-          renderActiveBubblePenPreview(activeStroke, getActiveLayout());
+          activeStroke._previewDirty = true;
           requestRender(); return;
         }
         if (activeStroke.isStraightLine) {
@@ -12368,7 +12502,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             bCtx.restore();
             selectDragState.lastPt = wPt;
           } else if (selectDragState.shape === 'freehand') {
-            selectDragState.points.push(wPt);
+            const prevP = selectDragState.points[selectDragState.points.length - 1];
+            if (!prevP || Math.hypot(wPt.x - prevP.x, wPt.y - prevP.y) >= 2.5) {
+              selectDragState.points.push(wPt);
+            }
           } else {
             selectDragState.curX = wPt.x;
             selectDragState.curY = wPt.y;
@@ -12392,7 +12529,12 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           if (state.lasso.shape === 'rect') {
             const rectData = buildRectPoints(state.lasso.startPt, wPt, ev.shiftKey);
             state.lasso.currentPt = rectData.currentPt; state.lasso.points = rectData.points;
-          } else state.lasso.points.push(wPt);
+          } else {
+            const prevP = state.lasso.points[state.lasso.points.length - 1];
+            if (!prevP || Math.hypot(wPt.x - prevP.x, wPt.y - prevP.y) >= 2.5) {
+              state.lasso.points.push(wPt);
+            }
+          }
           requestRender(); return;
         }
         if (state.lasso.mode === 'polygon') { state.lasso.previewPt = wPt; requestRender(); return; }
@@ -12590,6 +12732,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
       if (gestureState && gestureState.zoomOnly && gestureState.pointerId === ev.pointerId) {
         gestureState = null;
+        clearStageStaticCache();
         updateCanvasCursor();
         requestRender();
         return;
@@ -19202,6 +19345,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
     }
 
     function scheduleSaveAndThumbs(dirtyPageIndices = null, dirtyLayerId = null) {
+      clearStageStaticCache();
       markPagesDirty(dirtyPageIndices, dirtyLayerId);
       scheduleAutoSave(true);
       if ($('#tab-pages').classList.contains('hidden')) return;
