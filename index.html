@@ -3547,12 +3547,24 @@
 
     let _strokeBelowScratch = null;
     let _strokeAboveScratch = null;
+    let _strokeFolderBelowScratch = null;
+    let _strokeFolderAboveScratch = null;
+    let _strokeFolderCompScratch = null;
     let _strokeCacheEpoch = 0;
-    function getStrokeCacheCanvas(isBelow, w, h) {
-      let c = isBelow ? _strokeBelowScratch : _strokeAboveScratch;
+    function getStrokeCacheCanvas(slotName, w, h) {
+      let c = null;
+      if (slotName === true || slotName === 'below') c = _strokeBelowScratch;
+      else if (slotName === false || slotName === 'above') c = _strokeAboveScratch;
+      else if (slotName === 'folderBelow') c = _strokeFolderBelowScratch;
+      else if (slotName === 'folderAbove') c = _strokeFolderAboveScratch;
+      else if (slotName === 'folderComp') c = _strokeFolderCompScratch;
       if (!c) {
         c = createLayerCanvas(w, h);
-        if (isBelow) _strokeBelowScratch = c; else _strokeAboveScratch = c;
+        if (slotName === true || slotName === 'below') _strokeBelowScratch = c;
+        else if (slotName === false || slotName === 'above') _strokeAboveScratch = c;
+        else if (slotName === 'folderBelow') _strokeFolderBelowScratch = c;
+        else if (slotName === 'folderAbove') _strokeFolderAboveScratch = c;
+        else if (slotName === 'folderComp') _strokeFolderCompScratch = c;
       } else if (c.width !== w || c.height !== h) {
         c.width = w; c.height = h;
       }
@@ -3569,6 +3581,7 @@
       if (!activeSlots.length) return null;
       const activePageSet = new Set(activeSlots.map(s => s.pageIdx));
       const idxByPage = new Map();
+      const isolatedFolderByPage = new Map();
 
       for (const s of activeSlots) {
         const pg = state.project.pages[s.pageIdx];
@@ -3577,13 +3590,18 @@
         const idx = defsBottomUp.findIndex(l => l.id === targetLayerId);
         if (idx < 0) return null;
         const targetDef = defsBottomUp[idx];
-        if (!isDrawableLayerDef(targetDef) || isLayerInClippingGroup(defsBottomUp, targetLayerId) || (targetDef.blendMode && targetDef.blendMode !== 'source-over')) {
+        if (!isDrawableLayerDef(targetDef) || isLayerInClippingGroup(defsBottomUp, targetLayerId)) {
           return null;
         }
         if (targetDef.parentId) {
           const pFld = getParentFolderDef(targetDef, state.project, pg);
-          if (!pFld || !pFld.visible || (pFld.blendMode && pFld.blendMode !== 'pass-through') || (pFld.opacity ?? 1) < 0.999 || isLayerInClippingGroup(defsBottomUp, pFld.id)) {
+          if (!pFld || !pFld.visible || isLayerInClippingGroup(defsBottomUp, pFld.id)) {
             return null;
+          }
+          const isIsolatedFolder = (pFld.blendMode && pFld.blendMode !== 'pass-through') || (pFld.opacity ?? 1) < 0.999;
+          if (isIsolatedFolder) {
+            if (isSpreadSpan) return null;
+            isolatedFolderByPage.set(s.pageIdx, pFld);
           }
         }
         idxByPage.set(s.pageIdx, idx);
@@ -3610,13 +3628,24 @@
 
       if (strokeRenderCache && strokeRenderCache.key === cacheKey) return strokeRenderCache;
 
-      const belowCanvas = getStrokeCacheCanvas(true, spreadW, spreadH);
+      const belowCanvas = getStrokeCacheCanvas('below', spreadW, spreadH);
       const bCtx = belowCanvas.getContext('2d');
       bCtx.clearRect(0, 0, spreadW, spreadH);
 
-      const aboveCanvas = getStrokeCacheCanvas(false, spreadW, spreadH);
+      const aboveCanvas = getStrokeCacheCanvas('above', spreadW, spreadH);
       const aCtx = aboveCanvas.getContext('2d');
       aCtx.clearRect(0, 0, spreadW, spreadH);
+
+      const hasIsolatedFolder = isolatedFolderByPage.size > 0;
+      let folderBelowCanvas = null;
+      let folderAboveCanvas = null;
+      let isolatedFolderMeta = null;
+      if (hasIsolatedFolder) {
+        folderBelowCanvas = getStrokeCacheCanvas('folderBelow', spreadW, spreadH);
+        folderBelowCanvas.getContext('2d').clearRect(0, 0, spreadW, spreadH);
+        folderAboveCanvas = getStrokeCacheCanvas('folderAbove', spreadW, spreadH);
+        folderAboveCanvas.getContext('2d').clearRect(0, 0, spreadW, spreadH);
+      }
 
       for (const slot of layout.slots) {
         const pg = state.project.pages[slot.pageIdx];
@@ -3634,23 +3663,66 @@
             drawPanelBorders(tCtx, pg, 0);
             return;
           }
-          const src = ensurePageLayerCanvas(pg, lyr.id, preset);
+          const src = pg.canvases && pg.canvases[lyr.id];
+          if (!src) return;
           if (lyr.whiteBorder) drawCanvasWithWhiteBorder(tCtx, src, 0, lyr.whiteBorderWidth || 6);
           else tCtx.drawImage(src, 0, 0);
         };
 
         if (activePageSet.has(slot.pageIdx)) {
           const splitIdx = idxByPage.get(slot.pageIdx);
-          const belowDefs = pgDefsBottomUp.slice(0, splitIdx);
-          if (belowDefs.length) compositeDrawingLayers(bCtx, belowDefs, slot.w, slot.h, drawPageLayer);
-          bCtx.restore();
+          const isoFld = isolatedFolderByPage.get(slot.pageIdx);
+          if (isoFld) {
+            const fldId = isoFld.id;
+            const firstChildIdx = pgDefsBottomUp.findIndex(d => d.parentId === fldId);
+            const fldHeaderIdx = pgDefsBottomUp.findIndex(d => d.id === fldId);
+            const pageBelowDefs = firstChildIdx > 0 ? pgDefsBottomUp.slice(0, firstChildIdx) : [];
+            const pageAboveDefs = fldHeaderIdx >= 0 ? pgDefsBottomUp.slice(fldHeaderIdx + 1) : [];
+            const fldBelowDefs = pgDefsBottomUp.slice(Math.max(0, firstChildIdx), splitIdx).filter(d => d.parentId === fldId);
+            const fldAboveDefs = pgDefsBottomUp.slice(splitIdx + 1, fldHeaderIdx).filter(d => d.parentId === fldId);
 
-          aCtx.save();
-          aCtx.beginPath(); aCtx.rect(scx, 0, scw, slot.h); aCtx.clip();
-          aCtx.translate(slot.offsetX, 0);
-          const aboveDefs = pgDefsBottomUp.slice(splitIdx + 1);
-          if (aboveDefs.length) compositeDrawingLayers(aCtx, aboveDefs, slot.w, slot.h, drawPageLayer);
-          aCtx.restore();
+            if (pageBelowDefs.length) compositeDrawingLayers(bCtx, pageBelowDefs, slot.w, slot.h, drawPageLayer);
+            bCtx.restore();
+
+            aCtx.save();
+            aCtx.beginPath(); aCtx.rect(scx, 0, scw, slot.h); aCtx.clip();
+            aCtx.translate(slot.offsetX, 0);
+            if (pageAboveDefs.length) compositeDrawingLayers(aCtx, pageAboveDefs, slot.w, slot.h, drawPageLayer);
+            aCtx.restore();
+
+            if (fldBelowDefs.length && folderBelowCanvas) {
+              const fbCtx = folderBelowCanvas.getContext('2d');
+              fbCtx.save();
+              fbCtx.beginPath(); fbCtx.rect(scx, 0, scw, slot.h); fbCtx.clip();
+              fbCtx.translate(slot.offsetX, 0);
+              compositeDrawingLayers(fbCtx, fldBelowDefs, slot.w, slot.h, drawPageLayer);
+              fbCtx.restore();
+            }
+            if (fldAboveDefs.length && folderAboveCanvas) {
+              const faCtx = folderAboveCanvas.getContext('2d');
+              faCtx.save();
+              faCtx.beginPath(); faCtx.rect(scx, 0, scw, slot.h); faCtx.clip();
+              faCtx.translate(slot.offsetX, 0);
+              compositeDrawingLayers(faCtx, fldAboveDefs, slot.w, slot.h, drawPageLayer);
+              faCtx.restore();
+            }
+            isolatedFolderMeta = {
+              pageIdx: slot.pageIdx,
+              opacity: isoFld.opacity ?? 1,
+              blendMode: (isoFld.blendMode && isoFld.blendMode !== 'pass-through') ? isoFld.blendMode : 'source-over'
+            };
+          } else {
+            const belowDefs = pgDefsBottomUp.slice(0, splitIdx);
+            if (belowDefs.length) compositeDrawingLayers(bCtx, belowDefs, slot.w, slot.h, drawPageLayer);
+            bCtx.restore();
+
+            aCtx.save();
+            aCtx.beginPath(); aCtx.rect(scx, 0, scw, slot.h); aCtx.clip();
+            aCtx.translate(slot.offsetX, 0);
+            const aboveDefs = pgDefsBottomUp.slice(splitIdx + 1);
+            if (aboveDefs.length) compositeDrawingLayers(aCtx, aboveDefs, slot.w, slot.h, drawPageLayer);
+            aCtx.restore();
+          }
         } else {
           compositeDrawingLayers(bCtx, pgDefsBottomUp, slot.w, slot.h, drawPageLayer);
           bCtx.restore();
@@ -3688,7 +3760,10 @@
         aCtx.fillRect(foldX - halfBand, 0, halfBand * 2, layout.totalH);
       }
 
-      return { key: cacheKey, layerId: targetLayerId, pageIdx: targetPageIdx, isSpreadSpan: !!isSpreadSpan, belowCanvas, aboveCanvas };
+      return {
+        key: cacheKey, layerId: targetLayerId, pageIdx: targetPageIdx, isSpreadSpan: !!isSpreadSpan,
+        belowCanvas, aboveCanvas, folderBelowCanvas, folderAboveCanvas, isolatedFolderMeta
+      };
     }
 
     function clearStrokeRenderCache() { strokeRenderCache = null; _strokeCacheEpoch++; }
@@ -5362,21 +5437,58 @@
         stageCtx.clip();
 
         stageCtx.drawImage(strokeRenderCache.belowCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
-        for (const s of strokeTargetSlots) {
-          const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
-          const sx0 = Math.max(dx, scx);
-          const sx1 = Math.min(ex, scx + scw);
-          if (sx1 <= sx0) continue;
-          const targetPage = state.project.pages[s.pageIdx];
-          const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
-          if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
-            const localDirtyRect = { x: sx0 - s.offsetX, y: dy, w: sx1 - sx0, h: dh };
-            stageCtx.save();
-            stageCtx.beginPath(); stageCtx.rect(sx0, dy, sx1 - sx0, dh); stageCtx.clip();
-            stageCtx.translate(s.offsetX, 0);
-            stageCtx.globalAlpha = activeDef.opacity;
-            drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, s, targetPage, preset, localDirtyRect);
-            stageCtx.restore();
+        if (strokeRenderCache.isolatedFolderMeta) {
+          const fMeta = strokeRenderCache.isolatedFolderMeta;
+          const fComp = getStrokeCacheCanvas('folderComp', spreadW, spreadH);
+          const fCtx = fComp.getContext('2d');
+          fCtx.clearRect(dx, dy, dw, dh);
+          if (strokeRenderCache.folderBelowCanvas) {
+            fCtx.drawImage(strokeRenderCache.folderBelowCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
+          }
+          for (const s of strokeTargetSlots) {
+            const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+            const sx0 = Math.max(dx, scx);
+            const sx1 = Math.min(ex, scx + scw);
+            if (sx1 <= sx0) continue;
+            const targetPage = state.project.pages[s.pageIdx];
+            const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
+            if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
+              const localDirtyRect = { x: sx0 - s.offsetX, y: dy, w: sx1 - sx0, h: dh };
+              fCtx.save();
+              fCtx.beginPath(); fCtx.rect(sx0, dy, sx1 - sx0, dh); fCtx.clip();
+              fCtx.translate(s.offsetX, 0);
+              fCtx.globalAlpha = activeDef.opacity;
+              fCtx.globalCompositeOperation = activeDef.blendMode || 'source-over';
+              drawSlotDrawableLayerWithActiveStroke(fCtx, activeDef, s, targetPage, preset, localDirtyRect);
+              fCtx.restore();
+            }
+          }
+          if (strokeRenderCache.folderAboveCanvas) {
+            fCtx.drawImage(strokeRenderCache.folderAboveCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
+          }
+          stageCtx.save();
+          stageCtx.globalAlpha = fMeta.opacity;
+          stageCtx.globalCompositeOperation = fMeta.blendMode;
+          stageCtx.drawImage(fComp, dx, dy, dw, dh, dx, dy, dw, dh);
+          stageCtx.restore();
+        } else {
+          for (const s of strokeTargetSlots) {
+            const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+            const sx0 = Math.max(dx, scx);
+            const sx1 = Math.min(ex, scx + scw);
+            if (sx1 <= sx0) continue;
+            const targetPage = state.project.pages[s.pageIdx];
+            const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
+            if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
+              const localDirtyRect = { x: sx0 - s.offsetX, y: dy, w: sx1 - sx0, h: dh };
+              stageCtx.save();
+              stageCtx.beginPath(); stageCtx.rect(sx0, dy, sx1 - sx0, dh); stageCtx.clip();
+              stageCtx.translate(s.offsetX, 0);
+              stageCtx.globalAlpha = activeDef.opacity;
+              stageCtx.globalCompositeOperation = activeDef.blendMode || 'source-over';
+              drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, s, targetPage, preset, localDirtyRect);
+              stageCtx.restore();
+            }
           }
         }
         stageCtx.drawImage(strokeRenderCache.aboveCanvas, dx, dy, dw, dh, dx, dy, dw, dh);
@@ -5409,17 +5521,46 @@
         applyWandMaskToPreview(activeStroke);
         stageCtx.drawImage(strokeRenderCache.belowCanvas, 0, 0);
 
-        for (const s of strokeTargetSlots) {
-          const targetPage = state.project.pages[s.pageIdx];
-          const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
-          if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
-            const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
-            stageCtx.save();
-            stageCtx.beginPath(); stageCtx.rect(scx, 0, scw, s.h); stageCtx.clip();
-            stageCtx.translate(s.offsetX, 0);
-            stageCtx.globalAlpha = activeDef.opacity;
-            drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, s, targetPage, preset, null);
-            stageCtx.restore();
+        if (strokeRenderCache.isolatedFolderMeta) {
+          const fMeta = strokeRenderCache.isolatedFolderMeta;
+          const fComp = getStrokeCacheCanvas('folderComp', spreadW, spreadH);
+          const fCtx = fComp.getContext('2d');
+          fCtx.clearRect(0, 0, spreadW, spreadH);
+          if (strokeRenderCache.folderBelowCanvas) fCtx.drawImage(strokeRenderCache.folderBelowCanvas, 0, 0);
+          for (const s of strokeTargetSlots) {
+            const targetPage = state.project.pages[s.pageIdx];
+            const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
+            if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
+              const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+              fCtx.save();
+              fCtx.beginPath(); fCtx.rect(scx, 0, scw, s.h); fCtx.clip();
+              fCtx.translate(s.offsetX, 0);
+              fCtx.globalAlpha = activeDef.opacity;
+              fCtx.globalCompositeOperation = activeDef.blendMode || 'source-over';
+              drawSlotDrawableLayerWithActiveStroke(fCtx, activeDef, s, targetPage, preset, null);
+              fCtx.restore();
+            }
+          }
+          if (strokeRenderCache.folderAboveCanvas) fCtx.drawImage(strokeRenderCache.folderAboveCanvas, 0, 0);
+          stageCtx.save();
+          stageCtx.globalAlpha = fMeta.opacity;
+          stageCtx.globalCompositeOperation = fMeta.blendMode;
+          stageCtx.drawImage(fComp, 0, 0);
+          stageCtx.restore();
+        } else {
+          for (const s of strokeTargetSlots) {
+            const targetPage = state.project.pages[s.pageIdx];
+            const activeDef = getLayerDef(activeStroke.layerKey, state.project, targetPage);
+            if (activeDef && isLayerEffectivelyVisible(activeDef.id, state.project, targetPage)) {
+              const scx = s.clipX ?? s.offsetX, scw = s.clipW ?? s.w;
+              stageCtx.save();
+              stageCtx.beginPath(); stageCtx.rect(scx, 0, scw, s.h); stageCtx.clip();
+              stageCtx.translate(s.offsetX, 0);
+              stageCtx.globalAlpha = activeDef.opacity;
+              stageCtx.globalCompositeOperation = activeDef.blendMode || 'source-over';
+              drawSlotDrawableLayerWithActiveStroke(stageCtx, activeDef, s, targetPage, preset, null);
+              stageCtx.restore();
+            }
           }
         }
 
