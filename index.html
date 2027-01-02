@@ -548,6 +548,16 @@
           <button type="button" id="pnl-bleed-left" class="px-1.5 py-0.5 rounded hover:bg-amber-600/40 text-amber-200 transition">←左</button>
           <button type="button" id="pnl-bleed-right" class="px-1.5 py-0.5 rounded hover:bg-amber-600/40 text-amber-200 transition">→右</button>
         </div>
+        <div class="flex items-center gap-0.5 bg-[#121216] rounded-lg p-0.5 border border-[#3f3f46] text-[10px]" title="選択コマ個別の枠線太さを調整">
+          <span class="px-1 text-amber-200/90">枠太さ:</span>
+          <button type="button" id="pnl-bw-dn" class="px-1.5 py-0.5 rounded bg-[#222229] hover:bg-amber-600/40 text-slate-200 transition" title="1px細く">－</button>
+          <span class="num-input-wrap" title="選択コマの枠太さを数値入力 (1〜24px)">
+            <input id="pnl-bw-input" type="text" inputmode="decimal" value="4" aria-label="コマ枠太さ(px)" class="num-val-input w-6 text-amber-200" />
+            <span class="num-unit">px</span>
+          </span>
+          <button type="button" id="pnl-bw-up" class="px-1.5 py-0.5 rounded bg-[#222229] hover:bg-amber-600/40 text-slate-200 transition" title="1px太く">＋</button>
+          <button type="button" id="pnl-bw-reset" class="px-1.5 py-0.5 rounded hover:bg-amber-600/40 text-slate-400 hover:text-amber-200 transition" title="プロジェクト標準の太さに戻す">標準</button>
+        </div>
         <button type="button" id="pnl-dup" class="px-2 py-1 rounded-lg bg-[#2b2b30] hover:bg-[#3a3a44]" title="選択コマを複製">複製</button>
         <button type="button" id="pnl-del" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold" title="選択コマを消去 (Delete / Backspace)">消去</button>
         <button type="button" id="pnl-done" class="px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200" title="選択解除 (Esc)">完了</button>
@@ -2252,7 +2262,7 @@
         draft:  { size: 6, color: '#38bdf8', opacity: 0.85 },
    
 
-  tone:   { size: 42, density: 0.35, dotPitch: 12, lineScale: 1.0, mode: 'draw', pattern: 'flat', speedAngle: 0, toneAlpha: 0.95, focusCenter: null, pickFocus: false, hardness: 0.9 },
+  tone:   { size: 42, density: 0.35, dotPitch: 12, lineScale: 1.0, mode: 'draw', brushStyle: 'round', fillShape: 'freehand', scrapeStyle: 'cutter', scrapeAngle: 45, scrapeStrength: 0.8, eraseOpacity: 1.0, pattern: 'flat', speedAngle: 0, toneAlpha: 0.95, focusCenter: null, pickFocus: false, hardness: 0.9 },
 
 
         eraser: { size: 28, hardness: 0.9, scope: 'active' },
@@ -2292,7 +2302,7 @@
         move:   { scope: 'active', snap: true, nudgeX: 0, nudgeY: 0 },
         eyedropper: { source: 'canvas', target: 'main', autoReturn: false, lastHex: '#111827' },
         rotate: { snap15: false },
-        panel:  { mode: 'split', gutter: 22, gutterH: 14, gutterV: 28, linkGutter: false, applyExisting: true, keepAspect: false, snapGuide: true, maskMode: 'erase', maskSize: 28 },
+        panel:  { mode: 'split', borderWidth: 4, gutter: 22, gutterH: 14, gutterV: 28, linkGutter: false, applyExisting: true, keepAspect: false, snapGuide: true, maskMode: 'erase', maskSize: 28 },
         bubble: { style: 'oval', direction: 'vertical', align: 'start', bold: false, fontSize: 34, rubyScale: 0.44, textColor: '#0f172a', textOutline: false, outlineColor: '#ffffff', outlineWidth: 6 }
       },
       selectedBubble: null,
@@ -3192,6 +3202,7 @@
       return {
         id: uid('proj'), title, series, episode, preset: customSpec ? 'custom' : preset,
         customSpec: customSpec ? { ...customSpec } : null,
+        panelBorderWidth: Math.max(1, Math.min(24, Number(state.tools?.panel?.borderWidth) || 4)),
         startSide,
         script: '', placedScriptLines: [], layerDefs,
         updatedAt: Date.now(), thumbnail: '', pages
@@ -3737,7 +3748,8 @@
         layout.slots.map(s => {
           const pg = state.project.pages[s.pageIdx];
           const pDefs = getPageLayerDefs(pg);
-          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.direction || 'v'},${b.align || 'start'},${b.bold ? 1 : 0},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
+          const pnlSig = (pg?.panels || []).map(p => p.lineWidth ?? '').join(',');
+          return `${s.pageIdx}:${s.offsetX}:${getDefaultPanelBorderWidth()}:${(pg?.panels || []).length}:${pnlSig}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.direction || 'v'},${b.align || 'start'},${b.bold ? 1 : 0},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
         }).join('|'),
         state.layers.paper.visible?1:0,
         state.layers.bubbles.visible?1:0, state.layers.guides.visible?1:0,
@@ -3914,7 +3926,8 @@
         layout.slots.map(s => {
           const pg = state.project.pages[s.pageIdx];
           const pDefs = getPageLayerDefs(pg);
-          return `${s.pageIdx}:${s.offsetX}:${(pg?.panels || []).length}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.direction || 'v'},${b.align || 'start'},${b.bold ? 1 : 0},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.parentId || ''}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
+          const pnlSig = (pg?.panels || []).map(p => p.lineWidth ?? '').join(',');
+          return `${s.pageIdx}:${s.offsetX}:${getDefaultPanelBorderWidth()}:${(pg?.panels || []).length}:${pnlSig}:${(pg?.bubbles || []).map(b => `${b.id}@${Math.round(b.x)},${Math.round(b.y)},${b.direction || 'v'},${b.align || 'start'},${b.bold ? 1 : 0},${b.text}`).join(',')}:${pDefs.map(d => `${d.id}:${d.parentId || ''}:${d.visible?1:0}:${d.opacity}:${d.blendMode}:${d.clipping?1:0}:${d.whiteBorder?1:0}:${d.whiteBorderWidth}`).join(';')}`;
         }).join('|'),
         state.layers.paper.visible ? 1 : 0,
         state.layers.bubbles.visible ? 1 : 0,
@@ -4084,7 +4097,12 @@
         return state.tools.pen.preset === 'fuchipen' ? sz + (state.tools.pen.fuchiBorder || 4) * 2 : sz;
       }
       if (t === 'draft') return state.tools.draft.size;
-      if (t === 'tone') return state.tools.tone.size;
+      if (t === 'tone') {
+        const tm = state.tools.tone.mode || 'draw';
+        const tb = state.tools.tone.brushStyle || 'round';
+        if ((tm === 'draw' || tm === 'erase') && tb === 'fill') return 0;
+        return state.tools.tone.size;
+      }
       if (t === 'eraser') return state.tools.eraser.size;
       if (t === 'select' && (state.tools.select.shape === 'pen' || state.tools.select.shape === 'erase')) return state.tools.select.brushSize || 36;
       if (t === 'panel' && state.tools.panel.mode === 'mask') return state.tools.panel.maskSize || 28;
@@ -4127,11 +4145,15 @@
       const size = Math.round(r * 2 * 10) / 10;
       const isPanelMask = state.activeTool === 'panel' && state.tools.panel.mode === 'mask';
       const isSelectBrush = state.activeTool === 'select' && (state.tools.select.shape === 'pen' || state.tools.select.shape === 'erase');
+      const isToneTool = state.activeTool === 'tone';
+      const toneModeNow = isToneTool ? (state.tools.tone.mode || 'draw') : '';
       const ringColor = isPanelMask
         ? (state.tools.panel.maskMode === 'restore' ? 'rgba(16, 185, 129, 0.95)' : 'rgba(245, 158, 11, 0.95)')
         : isSelectBrush
           ? (state.tools.select.shape === 'erase' ? 'rgba(244, 63, 94, 0.95)' : 'rgba(56, 189, 248, 0.95)')
-          : state.activeTool === 'eraser' ? 'rgba(244, 63, 94, 0.9)' : 'rgba(15, 23, 42, 0.85)';
+          : isToneTool
+            ? (toneModeNow === 'erase' ? 'rgba(244, 63, 94, 0.95)' : toneModeNow === 'scrape' ? 'rgba(245, 158, 11, 0.95)' : 'rgba(139, 92, 246, 0.95)')
+            : state.activeTool === 'eraser' ? 'rgba(244, 63, 94, 0.9)' : 'rgba(15, 23, 42, 0.85)';
 
       if (!_hcLastShown) { el.style.display = 'block'; _hcLastShown = true; _hcLastX = -9999; }
       if (_hcLastSize !== size) {
@@ -4542,12 +4564,74 @@
       if (inChain) ctx.stroke();
     }
 
+    function getDefaultPanelBorderWidth(proj = state.project) {
+      const raw = (proj && proj.panelBorderWidth != null)
+        ? proj.panelBorderWidth
+        : (state.tools && state.tools.panel ? state.tools.panel.borderWidth : 4);
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.max(1, Math.min(24, Math.round(n * 2) / 2)) : 4;
+    }
+
+    function getPanelLineWidth(pnl, proj = state.project) {
+      if (pnl && pnl.lineWidth != null && Number.isFinite(Number(pnl.lineWidth))) {
+        return Math.max(1, Math.min(24, Math.round(Number(pnl.lineWidth) * 2) / 2));
+      }
+      return getDefaultPanelBorderWidth(proj);
+    }
+
+    function setDefaultPanelBorderWidth(rawVal, { save = false } = {}) {
+      const n = Math.max(1, Math.min(24, Math.round((Number(rawVal) || 4) * 2) / 2));
+      state.tools.panel.borderWidth = n;
+      if (state.project) state.project.panelBorderWidth = n;
+      clearStrokeRenderCache();
+      updatePanelEditBar();
+      requestRender();
+      if (save) scheduleSaveAndThumbs();
+      return n;
+    }
+
+    function setSelectedPanelBorderWidth(rawVal, { withUndo = true } = {}) {
+      const sel = getSelectedPanelContext();
+      if (!sel) return;
+      if (!guardPanelsUnlocked('コマ枠の太さ変更', sel.page)) return;
+      const next = (rawVal === null || rawVal === '' || rawVal === undefined)
+        ? null
+        : Math.max(1, Math.min(24, Math.round((Number(rawVal) || 4) * 2) / 2));
+      const cur = sel.panel.lineWidth ?? null;
+      if (cur === next) return;
+      if (withUndo) pushUndo('コマ枠太さ変更');
+      if (next === null) delete sel.panel.lineWidth;
+      else sel.panel.lineWidth = next;
+      clearStrokeRenderCache();
+      updatePanelEditBar();
+      scheduleSaveAndThumbs([sel.pageIdx]);
+      requestRender();
+    }
+
+    function unifyPagePanelsBorderWidth() {
+      const pg = getCurrentPage();
+      if (!pg || !Array.isArray(pg.panels)) return;
+      if (!guardPanelsUnlocked('コマ枠太さの統一', pg)) return;
+      const hasCustom = pg.panels.some(p => p && p.lineWidth != null);
+      if (!hasCustom) {
+        showToast(`このページのコマはすべて標準太さ (${getDefaultPanelBorderWidth()}px) です`, 1500);
+        return;
+      }
+      pushUndo('コマ枠太さを統一');
+      pg.panels.forEach(p => { if (p) delete p.lineWidth; });
+      clearStrokeRenderCache();
+      updatePanelEditBar();
+      scheduleSaveAndThumbs([state.currentPageIdx]);
+      requestRender();
+      showToast(`P${state.currentPageIdx + 1} の全コマを標準太さ (${getDefaultPanelBorderWidth()}px) に統一しました`, 1600);
+    }
+
     function tracePanelPolygons(ctx, panels, pageW = getPreset().canvasW) {
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 4;
       ctx.lineCap = 'butt';
       ctx.lineJoin = 'miter';
       for (const pnl of panels) {
+        ctx.lineWidth = getPanelLineWidth(pnl);
         strokeSinglePanelBorder(ctx, pnl, pageW);
       }
     }
@@ -6133,6 +6217,8 @@
         preset.canvasW, preset.canvasH,
         state.layers.paper.visible ? 1 : 0,
         state.layers.bubbles.visible ? 1 : 0,
+        getDefaultPanelBorderWidth(),
+        (page?.panels || []).map(p => p.lineWidth ?? '').join(','),
         defs.map(d => `${d.id}:${d.visible ? 1 : 0}:${d.opacity}:${d.blendMode}:${d.clipping ? 1 : 0}:${d.whiteBorder ? 1 : 0}:${d.whiteBorderWidth}`).join('|')
       ].join('#');
     }
@@ -6262,9 +6348,62 @@
       return '#1e293b';
     }
 
+    let _toneScrapeHatchCache = { key: '', tile: null };
+    function getToneScrapeHatchPattern(ctx, angleDeg = 45, strength = 0.8) {
+      const ang = ((Math.round(Number(angleDeg) || 0) % 180) + 180) % 180;
+      const qStr = Math.round(Math.max(0.1, Math.min(1, Number(strength) || 0.8)) * 20) / 20;
+      const pitch = Math.max(5, Math.min(18, Math.round(14 - qStr * 8)));
+      const lineW = Math.max(1.2, pitch * (0.28 + qStr * 0.34));
+      const key = `hatch_${pitch}_${lineW.toFixed(1)}`;
+      let tile = (_toneScrapeHatchCache.key === key && _toneScrapeHatchCache.tile) ? _toneScrapeHatchCache.tile : null;
+      if (!tile) {
+        const sz = pitch * 6;
+        tile = createLayerCanvas(sz, sz);
+        const tCtx = tile.getContext('2d');
+        tCtx.strokeStyle = '#000000';
+        tCtx.lineWidth = lineW;
+        for (let y = pitch * 0.5; y < sz; y += pitch) {
+          tCtx.beginPath();
+          tCtx.moveTo(0, y);
+          tCtx.lineTo(sz, y);
+          tCtx.stroke();
+        }
+        _toneScrapeHatchCache = { key, tile };
+      }
+      const pat = ctx.createPattern(tile, 'repeat');
+      if (pat && typeof pat.setTransform === 'function' && typeof DOMMatrix === 'function') {
+        try { pat.setTransform(new DOMMatrix().rotate(ang)); } catch (_) {}
+      }
+      return pat || '#000000';
+    }
 
-
-
+    function drawToneCutterScrapeSegment(ctx, p1, p2, w1, w2, dyn, stroke) {
+      const dist = dyn.dist;
+      const dx = p2.x - p1.x, dy = p2.y - p1.y;
+      const len = Math.max(0.001, dist);
+      const nx = -dy / len, ny = dx / len;
+      // Sharp core blade scratch (narrower & crisper than standard brush)
+      const coreW1 = Math.max(0.6, w1 * 0.32);
+      const coreW2 = Math.max(0.6, w2 * 0.32);
+      drawTaperedSegment(ctx, p1, p2, coreW1, coreW2);
+      // Secondary fine parallel knife scratches when brush size is wide enough
+      const avgW = (w1 + w2) * 0.5;
+      if (avgW >= 7 && dist >= 0.4) {
+        const acc = stroke.distanceAcc || 0;
+        const streakCount = Math.min(5, Math.max(2, Math.round(avgW / 9)));
+        for (let s = 1; s <= streakCount; s++) {
+          const side = (s % 2 === 0 ? 1 : -1);
+          const frac = ((Math.ceil(s / 2) / Math.ceil(streakCount / 2)) * 0.44) * side;
+          const wave = Math.sin(acc * 0.055 + s * 2.71) * 0.5 + 0.5;
+          if (wave < 0.28) continue;
+          const sw1 = Math.max(0.45, w1 * 0.14 * wave);
+          const sw2 = Math.max(0.45, w2 * 0.14 * wave);
+          const sp1 = { x: p1.x + nx * frac * w1, y: p1.y + ny * frac * w1 };
+          const sp2 = { x: p2.x + nx * frac * w2, y: p2.y + ny * frac * w2 };
+          drawTaperedSegment(ctx, sp1, sp2, sw1, sw2);
+        }
+      }
+    }
 
     function applySnapPoint(pt, startPt) {
       if (state.snapMode === 'off' || !startPt) return pt;
@@ -6370,8 +6509,35 @@
       const velFactor = Math.max(0, Math.min(1, smoothSpeed / 2.2));
       const preset = stroke.penPreset || 'gpen';
       let targetW = stroke.size;
-      if (stroke.isTone) {
-        targetW = Math.max(1, stroke.size);
+      if (stroke.tool === 'tone' && stroke.isToneScrape) {
+        const sc = stroke.toneScrapeStyle || 'cutter';
+        if (sc === 'cutter') {
+          const mul = isStylus ? (0.12 + Math.pow(pNorm, 1.3) * 1.15) * (1 - velFactor * 0.24) : (0.98 - velFactor * 0.56);
+          targetW = Math.max(0.8, stroke.size * mul);
+        } else if (sc === 'soft') {
+          targetW = Math.max(4, stroke.size * (isStylus ? (0.72 + pNorm * 0.34) : 1.0));
+        } else if (sc === 'sand') {
+          const mul = isStylus ? (0.45 + pNorm * 0.72) * (1 - velFactor * 0.12) : (1.0 - velFactor * 0.24);
+          targetW = Math.max(2, stroke.size * mul);
+        } else {
+          targetW = Math.max(3, stroke.size * (isStylus ? (0.55 + pNorm * 0.55) : 1.0));
+        }
+      } else if (stroke.tool === 'tone' && (stroke.isTone || stroke.isToneErase)) {
+        const tb = stroke.toneBrushStyle || 'round';
+        if (tb === 'gpen') {
+          const mul = isStylus ? (0.18 + Math.pow(pNorm, 1.15) * 1.16) * (1 - velFactor * 0.2) : (1.08 - velFactor * 0.56);
+          targetW = Math.max(0.7, stroke.size * mul);
+        } else if (tb === 'marupen') {
+          const mul = isStylus ? (0.12 + Math.pow(pNorm, 1.35) * 1.08) * (1 - velFactor * 0.25) : (0.95 - velFactor * 0.62);
+          targetW = Math.max(0.5, stroke.size * mul);
+        } else if (tb === 'fudepen') {
+          const mul = isStylus ? (0.10 + Math.pow(pNorm, 1.25) * 1.48) * (1 - velFactor * 0.32) : (1.28 - velFactor * 0.82);
+          targetW = Math.max(0.9, stroke.size * mul);
+        } else if (tb === 'airbrush') {
+          targetW = Math.max(4, stroke.size * (isStylus ? (0.78 + pNorm * 0.28) : 1.0));
+        } else {
+          targetW = Math.max(1, stroke.size);
+        }
       } else if (stroke.isEraser || stroke.tool === 'draft') {
         targetW = Math.max(1, stroke.size * (isStylus ? (0.45 + pNorm * 0.72) : 1.0));
       } else if (preset === 'millipen') {
@@ -6396,7 +6562,8 @@
         targetW = Math.max(4, stroke.size * (isStylus ? (0.78 + pNorm * 0.28) : 1.0));
       }
       const prevW = stroke.lastWidth != null ? stroke.lastWidth : targetW;
-      const smoothW = prevW + (targetW - prevW) * ((preset === 'millipen' || stroke.isTone) ? 1 : 0.48);
+      const isUniformTone = stroke.tool === 'tone' && !stroke.isToneScrape && (stroke.toneBrushStyle || 'round') === 'round';
+      const smoothW = prevW + (targetW - prevW) * ((preset === 'millipen' || isUniformTone) ? 1 : 0.48);
       return { w1: prevW, w2: smoothW, dist, speed: smoothSpeed, velFactor, pNorm, isStylus };
     }
 
@@ -6592,15 +6759,42 @@
 
 if (activeStroke.isTone && activeStroke.previewCanvas) {
         const pCtx = activeStroke.previewCanvas.getContext('2d');
-        pCtx.save();
-        pCtx.lineCap = 'round';
-        pCtx.lineJoin = 'round';
-        pCtx.globalCompositeOperation = 'source-over';
-        pCtx.globalAlpha = 1;
-        pCtx.strokeStyle = activeStroke.toneFillStyle || activeStroke.toneColor || '#1e293b';
-        pCtx.fillStyle = activeStroke.toneFillStyle || activeStroke.toneColor || '#1e293b';
-        drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2);
-        pCtx.restore();
+        const tb = activeStroke.toneBrushStyle || 'round';
+        if (tb === 'airbrush' && activeStroke.toneMaskCanvas) {
+          const mCtx = activeStroke.toneMaskCanvas.getContext('2d');
+          mCtx.save();
+          mCtx.globalCompositeOperation = 'source-over';
+          drawAirbrushSegment(mCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          mCtx.restore();
+          const pad = Math.ceil(Math.max(dyn.w1, dyn.w2) * 0.5 + 10);
+          const rx = Math.max(0, Math.floor(Math.min(p1.x, p2.x) - pad));
+          const ry = Math.max(0, Math.floor(Math.min(p1.y, p2.y) - pad));
+          const rx2 = Math.min(activeStroke.previewCanvas.width, Math.ceil(Math.max(p1.x, p2.x) + pad));
+          const ry2 = Math.min(activeStroke.previewCanvas.height, Math.ceil(Math.max(p1.y, p2.y) + pad));
+          const rw = rx2 - rx, rh = ry2 - ry;
+          if (rw > 0 && rh > 0) {
+            pCtx.save();
+            pCtx.clearRect(rx, ry, rw, rh);
+            pCtx.globalCompositeOperation = 'source-over';
+            pCtx.globalAlpha = 1;
+            pCtx.fillStyle = activeStroke.toneFillStyle || activeStroke.toneColor || '#1e293b';
+            pCtx.fillRect(rx, ry, rw, rh);
+            pCtx.globalCompositeOperation = 'destination-in';
+            pCtx.drawImage(activeStroke.toneMaskCanvas, rx, ry, rw, rh, rx, ry, rw, rh);
+            pCtx.restore();
+          }
+        } else {
+          pCtx.save();
+          pCtx.lineCap = 'round';
+          pCtx.lineJoin = 'round';
+          pCtx.globalCompositeOperation = 'source-over';
+          pCtx.globalAlpha = 1;
+          pCtx.strokeStyle = activeStroke.toneFillStyle || activeStroke.toneColor || '#1e293b';
+          pCtx.fillStyle = activeStroke.toneFillStyle || activeStroke.toneColor || '#1e293b';
+          if (tb === 'fudepen') drawFudeSegment(pCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          else drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2);
+          pCtx.restore();
+        }
         if (activeStroke.hasWandMask) activeStroke.maskDirty = true;
         if (!overrideDyn) { activeStroke.lastTime = now; activeStroke.lastWidth = dyn.w2; activeStroke.distanceAcc = (activeStroke.distanceAcc || 0) + dyn.dist; }
         return;
@@ -6608,8 +6802,37 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
 
       if (activeStroke.isMaskedEraser && activeStroke.previewCanvas) {
         const pCtx = activeStroke.previewCanvas.getContext('2d');
-        pCtx.save(); pCtx.lineCap = 'round'; pCtx.lineJoin = 'round'; pCtx.globalCompositeOperation = 'source-over';
-        pCtx.strokeStyle = '#000000'; pCtx.fillStyle = '#000000'; drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2); pCtx.restore();
+        pCtx.save();
+        pCtx.lineCap = 'round';
+        pCtx.lineJoin = 'round';
+        pCtx.globalCompositeOperation = 'source-over';
+        pCtx.strokeStyle = '#000000';
+        pCtx.fillStyle = '#000000';
+        if (activeStroke.isToneScrape) {
+          const sc = activeStroke.toneScrapeStyle || 'cutter';
+          if (sc === 'cutter') {
+            drawToneCutterScrapeSegment(pCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          } else if (sc === 'soft') {
+            drawAirbrushSegment(pCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          } else if (sc === 'sand') {
+            drawPencilSegment(pCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          } else if (sc === 'hatch') {
+            const hPat = activeStroke.toneScrapeHatchStyle || getToneScrapeHatchPattern(pCtx, activeStroke.toneScrapeAngle, activeStroke.eraseAlpha);
+            pCtx.strokeStyle = hPat;
+            pCtx.fillStyle = hPat;
+            drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2);
+          } else {
+            drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2);
+          }
+        } else if (activeStroke.isToneErase) {
+          const tb = activeStroke.toneBrushStyle || 'round';
+          if (tb === 'fudepen') drawFudeSegment(pCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          else if (tb === 'airbrush') drawAirbrushSegment(pCtx, p1, p2, dyn.w1, dyn.w2, dyn, activeStroke);
+          else drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2);
+        } else {
+          drawTaperedSegment(pCtx, p1, p2, dyn.w1, dyn.w2);
+        }
+        pCtx.restore();
         if (activeStroke.hasWandMask) activeStroke.maskDirty = true;
         if (!overrideDyn) { activeStroke.lastTime = now; activeStroke.lastWidth = dyn.w2; activeStroke.distanceAcc = (activeStroke.distanceAcc || 0) + dyn.dist; }
         return;
@@ -6676,7 +6899,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
     function processStrokeSample(rawWorldPt, pressure, now = performance.now()) {
       if (!activeStroke) return;
       const snapped = applySnapPoint(rawWorldPt, activeStroke.startPt);
-      const stab = (state.snapMode === 'off' && (activeStroke.tool === 'pen' || activeStroke.tool === 'draft')) ? (state.prefs.stabilizer || 0) : 0;
+      const isTonePenLike = activeStroke.tool === 'tone' && (
+        (activeStroke.isToneScrape && activeStroke.toneScrapeStyle === 'cutter') ||
+        (!activeStroke.isToneScrape && (activeStroke.toneBrushStyle === 'gpen' || activeStroke.toneBrushStyle === 'marupen' || activeStroke.toneBrushStyle === 'fudepen'))
+      );
+      const stab = (state.snapMode === 'off' && (activeStroke.tool === 'pen' || activeStroke.tool === 'draft' || isTonePenLike)) ? (state.prefs.stabilizer || 0) : 0;
       let pt = snapped;
       if (stab > 0 && activeStroke.smoothPt) {
         const dist = Math.hypot(snapped.x - activeStroke.smoothPt.x, snapped.y - activeStroke.smoothPt.y);
@@ -7648,6 +7875,10 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             const pageW = getPreset().canvasW;
             const pA = { id: uid('pnl'), points: polyA };
             const pB = { id: uid('pnl'), points: polyB };
+            if (pnl.lineWidth != null) {
+              pA.lineWidth = pnl.lineWidth;
+              pB.lineWidth = pnl.lineWidth;
+            }
             if (pnl.openEdge) {
               if (polygonHasOpenEdge(polyA, pnl.openEdge, pageW)) pA.openEdge = pnl.openEdge;
               if (polygonHasOpenEdge(polyB, pnl.openEdge, pageW)) pB.openEdge = pnl.openEdge;
@@ -8021,6 +8252,15 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         snapBtn.textContent = snapOn ? '吸着ON' : '吸着OFF';
         snapBtn.className = `px-2 py-1 rounded-lg border transition ${snapOn ? 'bg-emerald-600/80 text-white font-semibold border-emerald-400' : 'bg-[#2b2b30] hover:bg-[#3a3a44] border-[#3f3f46] text-slate-400'}`;
       }
+      const curLw = getPanelLineWidth(sel.panel);
+      const isCustomLw = sel.panel.lineWidth != null;
+      const bwInput = $('#pnl-bw-input');
+      if (bwInput && document.activeElement !== bwInput) bwInput.value = String(curLw);
+      const bwReset = $('#pnl-bw-reset');
+      if (bwReset) {
+        bwReset.disabled = !isCustomLw;
+        bwReset.className = `px-1.5 py-0.5 rounded transition ${isCustomLw ? 'bg-amber-600/30 hover:bg-amber-600/50 text-amber-200 font-semibold' : 'text-slate-600 cursor-default'}`;
+      }
     }
 
     function scaleSelectedPanelByFactor(factor) {
@@ -8105,6 +8345,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         id: uid('pnl'),
         points: sel.panel.points.map(p => ({ x: p.x + 28, y: p.y + 28 }))
       };
+      if (sel.panel.lineWidth != null) dup.lineWidth = sel.panel.lineWidth;
       sel.page.panels.push(dup);
       sel.page.panelSplits = null;
       selectedPanel = { pageIdx: sel.pageIdx, panelId: dup.id };
@@ -8792,7 +9033,11 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       pCtx.save();
       pCtx.globalCompositeOperation = 'source-over';
       pCtx.globalAlpha = 1;
-      pCtx.fillStyle = stroke.fillPenMode === 'erase' ? '#000000' : (stroke.color || '#111827');
+      pCtx.fillStyle = stroke.fillPenMode === 'erase'
+        ? '#000000'
+        : stroke.fillPenMode === 'tone'
+          ? (stroke.toneFillStyle || stroke.toneColor || '#1e293b')
+          : (stroke.color || '#111827');
       pCtx.fill();
       if (stroke.hasWandMask && state.wandSelection && state.wandSelection.maskCanvas) {
         pCtx.globalCompositeOperation = 'destination-in';
@@ -8808,6 +9053,8 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       if (pts.length < 2) return;
       const invScale = 1 / Math.max(0.2, state.view.scale);
       const isErase = stroke.fillPenMode === 'erase';
+      const isToneFill = stroke.fillPenMode === 'tone';
+      const guideCol = isErase ? '#fb7185' : (isToneFill ? '#a78bfa' : '#38bdf8');
 
       ctx.save();
       if (traceFillPenPath(ctx, stroke)) {
@@ -8815,7 +9062,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           ctx.fillStyle = 'rgba(244, 63, 94, 0.16)';
           ctx.fill();
         }
-        ctx.strokeStyle = isErase ? '#fb7185' : '#38bdf8';
+        ctx.strokeStyle = guideCol;
         ctx.lineWidth = 2.2 * invScale;
         ctx.setLineDash([8 * invScale, 5 * invScale]);
         ctx.stroke();
@@ -8823,7 +9070,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         ctx.beginPath();
         ctx.moveTo(pts[0].x, pts[0].y);
         ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-        ctx.strokeStyle = isErase ? '#fb7185' : '#38bdf8';
+        ctx.strokeStyle = guideCol;
         ctx.lineWidth = 2 * invScale;
         ctx.setLineDash([6 * invScale, 4 * invScale]);
         ctx.stroke();
@@ -12006,20 +12253,28 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       }
 
       const isStylusEraser = isPen && (ev.button === 5 || (ev.buttons & 32) !== 0);
-      const isToneErase = (!isStylusEraser && tool === 'tone' && state.tools.tone.mode === 'erase');
-      const isEraser = (tool === 'eraser' || isToneErase || isStylusEraser);
-      const eraserScope = isToneErase ? 'active' : state.tools.eraser.scope;
+      const toneCfg = state.tools.tone;
+      const toneMode = toneCfg.mode || 'draw';
+      const toneBrushStyle = toneCfg.brushStyle || 'round';
+      const toneScrapeStyle = toneCfg.scrapeStyle || 'cutter';
+      const isToneScrape = (!isStylusEraser && tool === 'tone' && toneMode === 'scrape');
+      const isToneErase = (!isStylusEraser && tool === 'tone' && toneMode === 'erase');
+      const isToneFillDraw = (!isStylusEraser && tool === 'tone' && toneMode === 'draw' && toneBrushStyle === 'fill');
+      const isToneFillErase = (!isStylusEraser && tool === 'tone' && toneMode === 'erase' && toneBrushStyle === 'fill');
+      const isToneDraw = (!isStylusEraser && tool === 'tone' && toneMode === 'draw' && !isToneFillDraw);
+      const isEraser = (tool === 'eraser' || (isToneErase && !isToneFillErase) || isToneScrape || isStylusEraser);
+      const eraserScope = (isToneErase || isToneScrape) ? 'active' : state.tools.eraser.scope;
       const strokePage = getCurrentPage();
-      let layerKey = (isToneErase && pageHasDrawableLayer(strokePage, 'tone')) ? 'tone' : state.activeLayer;
+      let layerKey = state.activeLayer;
 
       if (!(isEraser && eraserScope === 'all')) {
         const targetDef = getLayerDef(layerKey);
         if (!isDrawableLayerDef(targetDef)) {
-          guardDrawableActiveLayer(isEraser ? '消しゴム' : '描画');
+          guardDrawableActiveLayer(isEraser || isToneFillErase ? '消去' : '描画');
           return;
         }
         if (isLayerEffectivelyLocked(targetDef.id)) {
-          notifyLayerLocked(targetDef.id, isEraser ? '消去' : '描画');
+          notifyLayerLocked(targetDef.id, isEraser || isToneFillErase ? '消去' : '描画');
           return;
         }
         if (targetDef && !isLayerEffectivelyVisible(targetDef.id)) {
@@ -12033,25 +12288,36 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         }
       }
 
-      const isToneDraw = (!isStylusEraser && tool === 'tone' && state.tools.tone.mode === 'draw');
       const penPreset = (!isEraser && tool === 'pen') ? (state.tools.pen.preset || 'gpen') : null;
       const isFuchi = (!isEraser && tool === 'pen' && penPreset === 'fuchipen');
       const isPencil = (!isEraser && tool === 'pen' && penPreset === 'pencil');
       const isAirbrush = (!isEraser && tool === 'pen' && penPreset === 'airbrush');
       const isBubblePen = (!isEraser && tool === 'pen' && penPreset === 'bubblepen');
-      const isFillPen = (!isEraser && tool === 'pen' && penPreset === 'fillpen');
+      const isFillPen = (!isEraser && tool === 'pen' && penPreset === 'fillpen') || isToneFillDraw || isToneFillErase;
       if (!isBubblePen) clearBubbleMergeSession();
-      const strokeOpacity = tool === 'draft' ? state.tools.draft.opacity : state.tools.pen.opacity;
+      const toneCommitAlpha = (toneCfg.pattern === 'flat') ? Math.max(0.05, Math.min(1, toneCfg.density ?? 0.35)) : Math.max(0.05, Math.min(1, toneCfg.toneAlpha ?? 0.95));
+      const strokeOpacity = isToneFillDraw
+        ? toneCommitAlpha
+        : isToneFillErase
+          ? Math.max(0.05, Math.min(1, toneCfg.eraseOpacity ?? 1.0))
+          : (tool === 'draft' ? state.tools.draft.opacity : state.tools.pen.opacity);
       const layout = getActiveLayout();
       const hasWandMask = !!(state.wandSelection && state.wandSelection.w === layout.totalW && state.wandSelection.h === layout.totalH);
-      const eraseAlpha = isToneErase ? Math.max(0.05, Math.min(1, state.tools.tone.density ?? 0.35)) : 1.0;
-      const isMaskedEraser = isEraser && (hasWandMask || eraseAlpha < 0.999);
+      const eraseAlpha = isToneScrape
+        ? Math.max(0.05, Math.min(1, toneCfg.scrapeStrength ?? 0.8))
+        : isToneErase
+          ? Math.max(0.05, Math.min(1, toneCfg.eraseOpacity ?? 1.0))
+          : 1.0;
+      const isMaskedEraser = isEraser && (hasWandMask || eraseAlpha < 0.999 || isToneScrape || (isToneErase && toneBrushStyle !== 'round'));
       const isAlphaBuffered = (!isEraser && !isToneDraw && !isFuchi && !isBubblePen && !isFillPen && (hasWandMask || (!isPencil && strokeOpacity < 0.999)));
       const previewCanvas = (isToneDraw || isAlphaBuffered || isMaskedEraser || isBubblePen || isFillPen) ? createLayerCanvas(layout.totalW, layout.totalH) : null;
+      const toneMaskCanvas = (isToneDraw && toneBrushStyle === 'airbrush') ? createLayerCanvas(layout.totalW, layout.totalH) : null;
       const outerCanvas = isFuchi ? createLayerCanvas(layout.totalW, layout.totalH) : null;
       const innerCanvas = isFuchi ? createLayerCanvas(layout.totalW, layout.totalH) : null;
-      const toneFillStyle = (isToneDraw && previewCanvas) ? getToneFillStyle(previewCanvas.getContext('2d'), layout) : '#1e293b';
-      const toneCommitAlpha = (state.tools.tone.pattern === 'flat') ? state.tools.tone.density : (state.tools.tone.toneAlpha ?? 0.95);
+      const toneFillStyle = ((isToneDraw || isToneFillDraw) && previewCanvas) ? getToneFillStyle(previewCanvas.getContext('2d'), layout) : '#1e293b';
+      const toneScrapeHatchStyle = (isToneScrape && toneScrapeStyle === 'hatch' && previewCanvas)
+        ? getToneScrapeHatchPattern(previewCanvas.getContext('2d'), toneCfg.scrapeAngle ?? 45, toneCfg.scrapeStrength ?? 0.8)
+        : null;
       const now = performance.now();
 
       const targetPageIdx = state.currentPageIdx;
@@ -12064,25 +12330,33 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         const sub = Math.max(10, (state.snap.gridStep || 80) / 4);
         initWorldPt = { x: Math.round((wPt.x - state.snapAnchor.x) / sub) * sub + state.snapAnchor.x, y: Math.round((wPt.y - state.snapAnchor.y) / sub) * sub + state.snapAnchor.y };
       }
-      const fillPenMode = state.tools.pen.fillPenMode || 'color';
+      const fillPenMode = isToneFillDraw ? 'tone' : isToneFillErase ? 'erase' : (state.tools.pen.fillPenMode || 'color');
+      const fillPenShape = (isToneFillDraw || isToneFillErase) ? (toneCfg.fillShape || 'freehand') : (state.tools.pen.fillPenShape || 'freehand');
+      const isToneSandScrape = isToneScrape && toneScrapeStyle === 'sand';
+      const isToneSoftScrape = isToneScrape && toneScrapeStyle === 'soft';
+      const isToneAirbrush = (isToneDraw || isToneErase) && toneBrushStyle === 'airbrush';
       activeStroke = {
         pointerId: ev.pointerId, targetPageIdx, isSpreadSpan: isSpreadSpanStroke, tool, penPreset, layerKey, isEraser, isMaskedEraser, eraseAlpha,
-        isTone: isToneDraw, isAlphaBuffered, previewCompositeAlpha: (isPencil && hasWandMask) ? 1.0 : strokeOpacity,
-        isFuchi, isPencil, isAirbrush, isBubblePen, isFillPen, hasWandMask, maskDirty: false, isStraightLine, lineEndPt: initWorldPt, eraserScope,
+        isTone: isToneDraw, isToneErase, isToneScrape, toneBrushStyle, toneScrapeStyle,
+        toneScrapeAngle: toneCfg.scrapeAngle ?? 45, toneScrapeHatchStyle,
+        isAlphaBuffered, previewCompositeAlpha: (isPencil && hasWandMask) ? 1.0 : strokeOpacity,
+        isFuchi, isPencil, isAirbrush: isAirbrush || isToneAirbrush || isToneSoftScrape, isBubblePen, isFillPen, hasWandMask, maskDirty: false, isStraightLine, lineEndPt: initWorldPt, eraserScope,
         lazyUndo: createLazyStrokeUndo(
-          isToneErase ? 'トーン削り'
+          isToneScrape ? 'トーン削り'
+          : (isToneErase || isToneFillErase) ? 'トーン消し'
+          : (isToneDraw || isToneFillDraw) ? 'トーン塗り'
           : isEraser ? '消しゴム'
           : isFillPen ? (fillPenMode === 'erase' ? '塗りつぶしペン（透過消し）' : '塗りつぶしペン')
           : isBubblePen ? '吹き出しペン'
           : isAirbrush ? 'エアブラシ' : '描画'
         ),
-        previewCanvas, outerCanvas, innerCanvas,
+        previewCanvas, toneMaskCanvas, outerCanvas, innerCanvas,
         rawPoints: (isBubblePen || isFillPen) ? [initWorldPt] : null,
         isShiftKey: isBubblePen ? ev.shiftKey : false,
         isAltKey: isBubblePen ? ev.altKey : false,
         isShiftConstrain: isFillPen ? ev.shiftKey : false,
         fillPenMode,
-        fillPenShape: state.tools.pen.fillPenShape || 'freehand',
+        fillPenShape,
         bubbleStyle: state.tools.pen.bubbleStyle || 'normal',
         bubbleDrawShape: state.tools.pen.bubbleDrawShape || 'freehand',
         bubbleFromCenter: !!state.tools.pen.bubbleFromCenter,
@@ -12096,12 +12370,14 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         mergeBaseCanvases: null,
         fudeKasure: state.tools.pen.fudeKasure ?? 0.55, fuchiBorder: state.tools.pen.fuchiBorder ?? 4,
         fuchiInnerColor: state.tools.pen.fuchiInnerColor || '#ffffff', fuchiTransparent: !!state.tools.pen.fuchiTransparent,
-        pencilTexture: state.tools.pen.pencilTexture ?? 0.65, pencilCarry: 0,
-        airbrushSoftness: state.tools.pen.airbrushSoftness ?? 0.85, airbrushFlow: state.tools.pen.airbrushFlow ?? 0.45, airbrushCarry: 0,
+        pencilTexture: isToneSandScrape ? 0.78 : (state.tools.pen.pencilTexture ?? 0.65), pencilCarry: 0,
+        airbrushSoftness: isToneSoftScrape ? 0.92 : (isToneAirbrush ? 0.85 : (state.tools.pen.airbrushSoftness ?? 0.85)),
+        airbrushFlow: isToneSoftScrape ? 0.40 : (isToneAirbrush ? 0.48 : (state.tools.pen.airbrushFlow ?? 0.45)),
+        airbrushCarry: 0,
         toneColor: '#1e293b', toneFillStyle, toneCommitAlpha,
-        size: isStylusEraser ? state.tools.eraser.size : (tool === 'pen' ? state.tools.pen.size : tool === 'draft' ? state.tools.draft.size : tool === 'tone' ? state.tools.tone.size : state.tools.eraser.size),
-        color: tool === 'draft' ? state.tools.draft.color : (penPreset === 'white' ? '#ffffff' : state.tools.pen.color),
-        opacity: strokeOpacity, pointerType: ev.pointerType || 'mouse',
+        size: isStylusEraser ? state.tools.eraser.size : (tool === 'pen' ? state.tools.pen.size : tool === 'draft' ? state.tools.draft.size : tool === 'tone' ? toneCfg.size : state.tools.eraser.size),
+        color: (isToneAirbrush || isToneSoftScrape || isToneSandScrape) ? '#000000' : (tool === 'draft' ? state.tools.draft.color : (penPreset === 'white' ? '#ffffff' : state.tools.pen.color)),
+        opacity: isToneSandScrape ? 0.95 : strokeOpacity, pointerType: ev.pointerType || 'mouse',
         lastTime: now, lastWidth: null, lastPressure: initPressure, lastSpeed: 0, distanceAcc: 0,
         _needsFullRender: true, _dirty: null,
         startPt: initWorldPt, smoothPt: initWorldPt, lastMidPt: initWorldPt, lastCtrlPt: initWorldPt, lastPt: initWorldPt
@@ -13016,6 +13292,14 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (isSpreadLyr) tags.push('見開きまたぎ');
         if (abovePanels) tags.push('枠またぎ');
         if (state.activeTool === 'pen') tags.push(getPenPresetMeta(state.tools.pen.preset).label);
+        if (state.activeTool === 'tone') {
+          const tm = state.tools.tone.mode || 'draw';
+          const bLblMap = { round: '丸', gpen: 'Gペン', marupen: '丸ペン', fudepen: '筆ペン', airbrush: 'エアブラシ', fill: '囲み' };
+          const sLblMap = { cutter: 'カッター', soft: 'ぼかし', sand: '砂消し', hatch: 'カケアミ' };
+          if (tm === 'scrape') tags.push(`削る:${sLblMap[state.tools.tone.scrapeStyle || 'cutter'] || 'カッター'}`);
+          else if (tm === 'erase') tags.push(`消す:${bLblMap[state.tools.tone.brushStyle || 'round'] || '丸'}`);
+          else tags.push(`塗る:${bLblMap[state.tools.tone.brushStyle || 'round'] || '丸'}`);
+        }
         if (lm && lm.whiteBorder) tags.push(`白フチ${lm.whiteBorderWidth || 6}px`);
         if (lm && lm.blendMode && lm.blendMode !== 'source-over') tags.push(getBlendModeLabel(lm.blendMode));
         if (lm && lm.clipping) tags.push('クリップ');
@@ -14429,12 +14713,26 @@ stageCanvas.addEventListener('pointerleave', () => {
         });
         $('#opt-dr-stab', ctrl).oninput = (e) => { state.prefs.stabilizer = +e.target.value; $('#opt-dr-stab-v', ctrl).textContent = e.target.value; };
       } else if (t === 'tone') {
-        const tone = state.tools.tone, pat = tone.pattern || 'flat', isEraseMode = tone.mode === 'erase';
-        const denMin = 5, denMax = isEraseMode ? 100 : 95;
-        const denPct = Math.max(denMin, Math.min(denMax, Math.round((tone.density ?? 0.35) * 100)));
-        const alphaPct = Math.round((tone.toneAlpha ?? 0.95) * 100), ang = Math.round(tone.speedAngle || 0);
+        const tone = state.tools.tone;
+        const pat = tone.pattern || 'flat';
+        const mode = tone.mode || 'draw';
+        const isDrawMode = mode === 'draw';
+        const isEraseMode = mode === 'erase';
+        const isScrapeMode = mode === 'scrape';
+        const bStyle = tone.brushStyle || 'round';
+        const fShape = tone.fillShape || 'freehand';
+        const sStyle = tone.scrapeStyle || 'cutter';
+        const isFillStyle = (isDrawMode || isEraseMode) && bStyle === 'fill';
+
+        const denPct = Math.max(5, Math.min(95, Math.round((tone.density ?? 0.35) * 100)));
+        const eraseOpPct = Math.max(10, Math.min(100, Math.round((tone.eraseOpacity ?? 1.0) * 100)));
+        const scrapeStrPct = Math.max(10, Math.min(100, Math.round((tone.scrapeStrength ?? 0.8) * 100)));
+        const scrapeAng = Math.round(tone.scrapeAngle ?? 45);
+        const alphaPct = Math.round((tone.toneAlpha ?? 0.95) * 100);
+        const ang = Math.round(tone.speedAngle || 0);
         const dotPitch = Math.max(6, Math.min(28, Math.round(tone.dotPitch || 12)));
         const lineScalePct = Math.max(30, Math.min(250, Math.round((tone.lineScale ?? 1.0) * 100)));
+
         const patBtns = [
           { id: 'flat', label: 'グレー' },
           { id: 'dot', label: '網点' },
@@ -14442,8 +14740,30 @@ stageCanvas.addEventListener('pointerleave', () => {
           { id: 'focus', label: '集中線' }
         ].map(p => `<button type="button" data-tone-pat="${p.id}" class="tone-pat-btn py-1 rounded-md border text-[10px] transition ${p.id === pat ? 'bg-violet-600 text-white border-violet-400 font-semibold shadow-sm' : 'bg-[#24242d] text-slate-300 border-[#3f3f46] hover:bg-[#32323f]'}">${p.label}</button>`).join('');
 
+        const brushBtns = [
+          { id: 'round',    label: '丸ブラシ' },
+          { id: 'gpen',     label: 'Gペン' },
+          { id: 'marupen',  label: '丸ペン' },
+          { id: 'fudepen',  label: '筆ペン' },
+          { id: 'airbrush', label: 'エアブラシ' },
+          { id: 'fill',     label: isEraseMode ? '囲み消し' : '囲み塗り' }
+        ].map(b => `<button type="button" data-tone-brush="${b.id}" class="tone-brush-btn py-1 rounded-md border text-[10px] transition ${b.id === bStyle ? (isEraseMode ? 'bg-rose-600 text-white border-rose-400 font-semibold shadow-sm' : 'bg-sky-600 text-white border-sky-400 font-semibold shadow-sm') : 'bg-[#24242d] text-slate-300 border-[#3f3f46] hover:bg-[#32323f]'}">${b.label}</button>`).join('');
+
+        const fillShapeBtns = [
+          { id: 'freehand', label: 'フリー' },
+          { id: 'rect',     label: '四角' },
+          { id: 'ellipse',  label: '楕円' }
+        ].map(fs => `<button type="button" data-tone-fshape="${fs.id}" class="tone-fshape-btn py-0.5 rounded text-[10px] transition ${fs.id === fShape ? (isEraseMode ? 'bg-rose-600 text-white font-semibold' : 'bg-violet-600 text-white font-semibold') : 'text-slate-400 hover:text-slate-200'}">${fs.label}</button>`).join('');
+
+        const scrapeBtns = [
+          { id: 'cutter', label: 'カッター削り' },
+          { id: 'soft',   label: 'ぼかし削り' },
+          { id: 'sand',   label: '砂消し' },
+          { id: 'hatch',  label: 'カケアミ削り' }
+        ].map(sc => `<button type="button" data-tone-scrape="${sc.id}" class="tone-scrape-btn py-1 rounded-md border text-[10px] transition ${sc.id === sStyle ? 'bg-amber-600 text-white border-amber-400 font-semibold shadow-sm' : 'bg-[#24242d] text-slate-300 border-[#3f3f46] hover:bg-[#32323f]'}">${sc.label}</button>`).join('');
+
         let patCardHtml = '';
-        if (!isEraseMode) {
+        if (isDrawMode) {
           if (pat === 'dot') {
             patCardHtml = `
               <div class="bd-opt-card border-violet-500/40 bg-violet-950/15">
@@ -14470,31 +14790,65 @@ stageCanvas.addEventListener('pointerleave', () => {
           }
         }
 
-        const denLabel = isEraseMode ? '削り度' : ((pat === 'speed' || pat === 'focus') ? '密度' : '濃度');
+        const denLabel = (pat === 'speed' || pat === 'focus') ? '密度' : '濃度';
+        const modeDesc = isScrapeMode
+          ? 'カッター・ぼかし・砂消し・カケアミでトーンを削る'
+          : isEraseMode
+            ? 'ペン先タッチ・囲み消しでトーンを綺麗に消す'
+            : 'ペン先タッチ・囲み塗りでトーンを直接塗る';
+
         ctrl.innerHTML = `
-          ${makeToolHdr('トーン／グレー', 'text-violet-300', 'T', 'グレー・網点・スピード線・集中線をブラシ描画')}
+          ${makeToolHdr('トーン／グレー', 'text-violet-300', 'T', modeDesc)}
           <div class="bd-opt-card">
-            <div class="grid grid-cols-2 gap-1">${patBtns}</div>
-            <div class="grid grid-cols-2 gap-0.5 bg-[#121217] rounded-md p-0.5 border border-[#2f2f39]">
-              <button type="button" id="opt-tone-draw" class="py-0.5 rounded text-[10px] transition ${!isEraseMode ? 'bg-violet-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">塗る</button>
-              <button type="button" id="opt-tone-erase" class="py-0.5 rounded text-[10px] transition ${isEraseMode ? 'bg-rose-600 text-white font-semibold' : 'text-slate-400 hover:text-slate-200'}">削る</button>
+            <div class="grid grid-cols-3 gap-0.5 bg-[#121217] rounded-md p-0.5 border border-[#2f2f39]">
+              <button type="button" id="opt-tone-draw" class="py-1 rounded text-[10px] transition ${isDrawMode ? 'bg-violet-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'}">塗る</button>
+              <button type="button" id="opt-tone-erase" class="py-1 rounded text-[10px] transition ${isEraseMode ? 'bg-rose-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'}">消す</button>
+              <button type="button" id="opt-tone-scrape" class="py-1 rounded text-[10px] transition ${isScrapeMode ? 'bg-amber-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'}">削る</button>
             </div>
+            ${isDrawMode ? `<div class="grid grid-cols-2 gap-1 pt-0.5">${patBtns}</div>` : ''}
           </div>
-          <div class="bd-opt-card border-violet-500/35">
-            <label class="flex items-center gap-1.5"><span class="bd-opt-lbl text-violet-200 w-10">サイズ</span><input id="opt-tone-size" type="range" min="8" max="200" value="${tone.size}" class="flex-1 min-w-0" /><span id="opt-tone-size-v" class="font-mono w-7">${tone.size}</span></label>
-            <label class="flex items-center gap-1.5"><span class="bd-opt-lbl w-10">${denLabel}</span><input id="opt-tone-den" type="range" min="${denMin}" max="${denMax}" value="${denPct}" class="flex-1 min-w-0" /><span id="opt-tone-den-v" class="font-mono w-8">${denPct}%</span></label>
+          ${!isScrapeMode ? `
+            <div class="bd-opt-card ${isEraseMode ? 'border-rose-500/35' : 'border-sky-500/35'}">
+              <span class="bd-opt-lbl ${isEraseMode ? 'text-rose-200' : 'text-sky-200'}">${isEraseMode ? '消しペン先' : '塗りペン先'}</span>
+              <div class="grid grid-cols-3 gap-1">${brushBtns}</div>
+              ${isFillStyle ? `
+                <div class="grid grid-cols-3 gap-0.5 bg-[#121217] rounded-md p-0.5 border border-[#2f2f39] mt-0.5" title="囲み形状（Shiftで正方形・正円）">${fillShapeBtns}</div>
+              ` : ''}
+            </div>
+          ` : `
+            <div class="bd-opt-card border-amber-500/40 bg-amber-950/15">
+              <span class="bd-opt-lbl text-amber-200">削りタッチ</span>
+              <div class="grid grid-cols-2 gap-1">${scrapeBtns}</div>
+              ${sStyle === 'hatch' ? `<label class="flex items-center gap-1.5 pt-0.5" title="カケアミ削りの線の角度"><span class="bd-opt-lbl text-amber-200 w-10">角度</span><input id="opt-tone-sang" type="range" min="0" max="180" value="${scrapeAng}" class="flex-1 min-w-0" /><span id="opt-tone-sang-v" class="font-mono w-8">${scrapeAng}°</span></label>` : ''}
+            </div>
+          `}
+          <div class="bd-opt-card ${isScrapeMode ? 'border-amber-500/35' : isEraseMode ? 'border-rose-500/35' : 'border-violet-500/35'}">
+            ${!isFillStyle ? `<label class="flex items-center gap-1.5"><span class="bd-opt-lbl ${isScrapeMode ? 'text-amber-200' : isEraseMode ? 'text-rose-200' : 'text-violet-200'} w-10">サイズ</span><input id="opt-tone-size" type="range" min="2" max="200" value="${tone.size}" class="flex-1 min-w-0" /><span id="opt-tone-size-v" class="font-mono w-7">${tone.size}</span></label>` : ''}
+            ${isDrawMode
+              ? `<label class="flex items-center gap-1.5"><span class="bd-opt-lbl w-10">${denLabel}</span><input id="opt-tone-den" type="range" min="5" max="95" value="${denPct}" class="flex-1 min-w-0" /><span id="opt-tone-den-v" class="font-mono w-8">${denPct}%</span></label>`
+              : isEraseMode
+                ? `<label class="flex items-center gap-1.5"><span class="bd-opt-lbl text-rose-200 w-10">強さ</span><input id="opt-tone-erop" type="range" min="10" max="100" value="${eraseOpPct}" class="flex-1 min-w-0" /><span id="opt-tone-erop-v" class="font-mono w-8">${eraseOpPct}%</span></label>`
+                : `<label class="flex items-center gap-1.5"><span class="bd-opt-lbl text-amber-200 w-10">削り度</span><input id="opt-tone-sstr" type="range" min="10" max="100" value="${scrapeStrPct}" class="flex-1 min-w-0" /><span id="opt-tone-sstr-v" class="font-mono w-8">${scrapeStrPct}%</span></label>`
+            }
           </div>
           ${patCardHtml}
         `;
         $$('.tone-pat-btn', ctrl).forEach(btn => { btn.onclick = () => { tone.pattern = btn.dataset.tonePat; tone.pickFocus = false; renderToolOptionsBar(); requestRender(); }; });
-        $('#opt-tone-draw', ctrl).onclick = () => { tone.mode = 'draw'; tone.density = Math.max(0.05, Math.min(0.95, tone.density ?? 0.35)); renderToolOptionsBar(); };
-        $('#opt-tone-erase', ctrl).onclick = () => { tone.mode = 'erase'; tone.pickFocus = false; renderToolOptionsBar(); };
-        $('#opt-tone-size', ctrl).oninput = (e) => { tone.size = +e.target.value; $('#opt-tone-size-v', ctrl).textContent = e.target.value; };
-        $('#opt-tone-den', ctrl).oninput = (e) => { tone.density = +e.target.value / 100; $('#opt-tone-den-v', ctrl).textContent = `${e.target.value}%`; };
+        $$('.tone-brush-btn', ctrl).forEach(btn => { btn.onclick = () => { tone.brushStyle = btn.dataset.toneBrush; updateViewportHUD(); updateHoverCursorDOM(); renderToolOptionsBar(); }; });
+        $$('.tone-fshape-btn', ctrl).forEach(btn => { btn.onclick = () => { tone.fillShape = btn.dataset.toneFshape; renderToolOptionsBar(); }; });
+        $$('.tone-scrape-btn', ctrl).forEach(btn => { btn.onclick = () => { tone.scrapeStyle = btn.dataset.toneScrape; updateViewportHUD(); renderToolOptionsBar(); }; });
+        $('#opt-tone-draw', ctrl).onclick = () => { tone.mode = 'draw'; tone.density = Math.max(0.05, Math.min(0.95, tone.density ?? 0.35)); updateViewportHUD(); updateHoverCursorDOM(); renderToolOptionsBar(); requestRender(); };
+        $('#opt-tone-erase', ctrl).onclick = () => { tone.mode = 'erase'; tone.pickFocus = false; updateViewportHUD(); updateHoverCursorDOM(); renderToolOptionsBar(); requestRender(); };
+        $('#opt-tone-scrape', ctrl).onclick = () => { tone.mode = 'scrape'; tone.pickFocus = false; updateViewportHUD(); updateHoverCursorDOM(); renderToolOptionsBar(); requestRender(); };
+        const szEl = $('#opt-tone-size', ctrl); if (szEl) szEl.oninput = (e) => { tone.size = +e.target.value; $('#opt-tone-size-v', ctrl).textContent = e.target.value; updateHoverCursorDOM(); };
+        const denEl = $('#opt-tone-den', ctrl); if (denEl) denEl.oninput = (e) => { tone.density = +e.target.value / 100; $('#opt-tone-den-v', ctrl).textContent = `${e.target.value}%`; };
+        const eropEl = $('#opt-tone-erop', ctrl); if (eropEl) eropEl.oninput = (e) => { tone.eraseOpacity = +e.target.value / 100; $('#opt-tone-erop-v', ctrl).textContent = `${e.target.value}%`; };
+        const sstrEl = $('#opt-tone-sstr', ctrl); if (sstrEl) sstrEl.oninput = (e) => { tone.scrapeStrength = +e.target.value / 100; $('#opt-tone-sstr-v', ctrl).textContent = `${e.target.value}%`; };
+        const sangEl = $('#opt-tone-sang', ctrl); if (sangEl) sangEl.oninput = (e) => { tone.scrapeAngle = +e.target.value; $('#opt-tone-sang-v', ctrl).textContent = `${e.target.value}°`; };
         const pitchEl = $('#opt-tone-pitch', ctrl); if (pitchEl) pitchEl.oninput = (e) => { tone.dotPitch = +e.target.value; $('#opt-tone-pitch-v', ctrl).textContent = `${e.target.value}px`; };
         const lscaleEl = $('#opt-tone-lscale', ctrl); if (lscaleEl) lscaleEl.oninput = (e) => { tone.lineScale = +e.target.value / 100; $('#opt-tone-lscale-v', ctrl).textContent = `${e.target.value}%`; };
-        if (!isEraseMode && pat === 'speed') $('#opt-tone-ang', ctrl).oninput = (e) => { tone.speedAngle = +e.target.value; $('#opt-tone-ang-v', ctrl).textContent = `${e.target.value}°`; };
-        if (!isEraseMode && pat === 'focus') $('#opt-tone-pick-focus', ctrl).onclick = () => { tone.pickFocus = !tone.pickFocus; renderToolOptionsBar(); requestRender(); };
+        if (isDrawMode && pat === 'speed') $('#opt-tone-ang', ctrl).oninput = (e) => { tone.speedAngle = +e.target.value; $('#opt-tone-ang-v', ctrl).textContent = `${e.target.value}°`; };
+        if (isDrawMode && pat === 'focus') $('#opt-tone-pick-focus', ctrl).onclick = () => { tone.pickFocus = !tone.pickFocus; renderToolOptionsBar(); requestRender(); };
         const alphaEl = $('#opt-tone-alpha', ctrl); if (alphaEl) alphaEl.oninput = (e) => { tone.toneAlpha = +e.target.value / 100; $('#opt-tone-alpha-v', ctrl).textContent = `${e.target.value}%`; };
       } else if (t === 'eraser') {
         const erSz = state.tools.eraser.size;
@@ -14709,6 +15063,13 @@ stageCanvas.addEventListener('pointerleave', () => {
         const snapOn = pCfg.snapGuide !== false;
         const mMode = pCfg.maskMode || 'erase';
         const mSize = pCfg.maskSize || 28;
+        const bwVal = getDefaultPanelBorderWidth();
+        const bwPresets = [
+          { v: 2,  label: '細 2' },
+          { v: 4,  label: '標準 4' },
+          { v: 7,  label: '太 7' },
+          { v: 12, label: '極太 12' }
+        ].map(bp => `<button type="button" data-pnl-bw="${bp.v}" class="pnl-bw-pre py-0.5 rounded border text-[10px] transition ${Math.abs(bwVal - bp.v) < 0.25 ? 'bg-amber-600/80 border-amber-400 text-white font-semibold' : 'bg-[#24242d] border-[#3f3f46] text-slate-300 hover:bg-[#32323f]'}">${bp.label}</button>`).join('');
 
         const modeBodyHtml = pMode === 'mask' ? `
           <div class="bd-opt-card border-purple-500/40 bg-purple-950/15">
@@ -14770,6 +15131,14 @@ stageCanvas.addEventListener('pointerleave', () => {
             <button type="button" id="opt-pnl-spread-big" class="flex-1 py-1.5 px-2 bg-gradient-to-r from-amber-600/85 to-orange-600/85 hover:from-amber-500 hover:to-orange-500 text-white font-bold text-[11px] transition" title="ワンクリックで2ページまたぎの大きなコマを作成">📖 見開き大ゴマ</button>
             <button type="button" id="opt-pnl-spread-menu-btn" class="px-2.5 py-1.5 bg-amber-700/85 hover:bg-amber-600 border-l border-amber-300/40 text-amber-100 text-[10px] font-bold transition" title="他の見開き大ゴマパターンを選ぶ">▾</button>
           </div>
+          <div class="bd-opt-card border-amber-500/40">
+            <div class="flex items-center justify-between gap-1">
+              <span class="bd-opt-lbl text-amber-200">コマ枠の太さ</span>
+              <button type="button" id="opt-pnl-bw-unify" class="px-1.5 py-0.5 rounded bg-[#24242d] hover:bg-[#32323f] border border-[#3f3f46] text-[9px] text-slate-300 transition" title="個別太さを解除してこのページの全コマを標準太さに揃える">現在P統一</button>
+            </div>
+            <label class="flex items-center gap-1.5" title="コマ枠線の標準太さ (1〜24px)"><span class="bd-opt-lbl w-8">太さ</span><input id="opt-pnl-bw" type="range" min="1" max="24" step="0.5" value="${bwVal}" class="flex-1 min-w-0" /><span id="opt-pnl-bw-v" class="font-mono w-9 text-amber-200">${bwVal}px</span></label>
+            <div class="grid grid-cols-4 gap-1">${bwPresets}</div>
+          </div>
           ${modeBodyHtml}
           <div class="bd-opt-card">
             <div class="grid grid-cols-2 gap-1">
@@ -14778,6 +15147,23 @@ stageCanvas.addEventListener('pointerleave', () => {
             </div>
           </div>
         `;
+
+        const bwSlider = $('#opt-pnl-bw', ctrl);
+        if (bwSlider) {
+          bwSlider.oninput = (e) => {
+            const v = setDefaultPanelBorderWidth(e.target.value, { save: false });
+            $('#opt-pnl-bw-v', ctrl).textContent = `${v}px`;
+          };
+          bwSlider.onchange = () => scheduleSaveAndThumbs();
+        }
+        $$('.pnl-bw-pre', ctrl).forEach(btn => {
+          btn.onclick = () => {
+            setDefaultPanelBorderWidth(parseFloat(btn.dataset.pnlBw), { save: true });
+            renderToolOptionsBar();
+          };
+        });
+        const bwUnifyBtn = $('#opt-pnl-bw-unify', ctrl);
+        if (bwUnifyBtn) bwUnifyBtn.onclick = unifyPagePanelsBorderWidth;
 
         $('#opt-pnl-mode-split', ctrl).onclick = () => { pCfg.mode = 'split'; hoverDeletePanel = null; panelCreateDrag = null; clearSelectedPanel(); updateCanvasCursor(); renderToolOptionsBar(); requestRender(); };
         $('#opt-pnl-mode-add', ctrl).onclick = () => { pCfg.mode = 'add'; hoverDeletePanel = null; clearSelectedPanel(); updateCanvasCursor(); renderToolOptionsBar(); requestRender(); };
@@ -19544,6 +19930,7 @@ stageCanvas.addEventListener('pointerleave', () => {
         localModifiedAfterSync: !!proj.localModifiedAfterSync,
         script: proj.script || '', placedScriptLines: proj.placedScriptLines || [],
         layerDefs: defs.map(l => ({ ...l })),
+        panelBorderWidth: getDefaultPanelBorderWidth(proj),
         guideSettings: { ...(state.guides || {}) },
         updatedAt: proj.updatedAt || Date.now(),
         thumbnail: proj.thumbnail || '',
@@ -19612,7 +19999,9 @@ stageCanvas.addEventListener('pointerleave', () => {
         driveSyncedAt: raw.driveSyncedAt || null,
         localModifiedAfterSync: !!raw.localModifiedAfterSync,
         script: raw.script || '', placedScriptLines: raw.placedScriptLines || [],
-        layerDefs, guideSettings: raw.guideSettings ? { ...raw.guideSettings } : null,
+        layerDefs,
+        panelBorderWidth: (raw.panelBorderWidth != null && Number.isFinite(Number(raw.panelBorderWidth))) ? Math.max(1, Math.min(24, Number(raw.panelBorderWidth))) : 4,
+        guideSettings: raw.guideSettings ? { ...raw.guideSettings } : null,
         updatedAt: raw.updatedAt || Date.now(), thumbnail: raw.thumbnail || '',
         
 
@@ -19719,6 +20108,7 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       const repairedOwners = assignMissingLayerOwners(proj);
       syncCurrentPageActiveLayer(proj.pages[0]?.activeLayer || 'pen');
       if (proj.guideSettings) Object.assign(state.guides, proj.guideSettings);
+      state.tools.panel.borderWidth = getDefaultPanelBorderWidth(proj);
       if (state.guides.spreadAlign !== 'paper') state.guides.spreadAlign = 'trim';
       state.selectedBubble = null;
       clearSelectedPanel();
@@ -22467,6 +22857,26 @@ _thumbPageId: pages[0] ? pages[0].id : '',
       $('#pnl-bleed-bottom').onclick = () => extendSelectedPanelToBleed('bottom');
       $('#pnl-bleed-left').onclick = () => extendSelectedPanelToBleed('left');
       $('#pnl-bleed-right').onclick = () => extendSelectedPanelToBleed('right');
+      $('#pnl-bw-dn').onclick = () => {
+        const sel = getSelectedPanelContext(); if (!sel) return;
+        setSelectedPanelBorderWidth(Math.max(1, getPanelLineWidth(sel.panel) - 1));
+      };
+      $('#pnl-bw-up').onclick = () => {
+        const sel = getSelectedPanelContext(); if (!sel) return;
+        setSelectedPanelBorderWidth(Math.min(24, getPanelLineWidth(sel.panel) + 1));
+      };
+      $('#pnl-bw-reset').onclick = () => {
+        setSelectedPanelBorderWidth(null);
+        showToast(`選択コマの太さを標準 (${getDefaultPanelBorderWidth()}px) に戻しました`, 1300);
+      };
+      bindNumericTextInput($('#pnl-bw-input'), {
+        min: 1, max: 24, step: 0.5,
+        getFallback: () => {
+          const sel = getSelectedPanelContext();
+          return sel ? getPanelLineWidth(sel.panel) : getDefaultPanelBorderWidth();
+        },
+        onCommit: (val) => setSelectedPanelBorderWidth(val)
+      });
       $('#pnl-dup').onclick = duplicateSelectedPanel;
       $('#pnl-del').onclick = deleteSelectedPanel;
       $('#pnl-done').onclick = () => { clearSelectedPanel(); updateCanvasCursor(); requestRender(); };
