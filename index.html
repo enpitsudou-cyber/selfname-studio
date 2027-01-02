@@ -5663,13 +5663,17 @@
       if (sw <= 0 || sh <= 0) return;
       const tint = getClipScratchCanvas('HALO_TINT', w, h);
       const tCtx = tint.getContext('2d');
+      tCtx.save();
+      tCtx.beginPath();
+      tCtx.rect(sx, sy, sw, sh);
+      tCtx.clip();
       tCtx.clearRect(sx, sy, sw, sh);
       tCtx.globalCompositeOperation = 'source-over';
       tCtx.drawImage(srcCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
       tCtx.globalCompositeOperation = 'source-in';
       tCtx.fillStyle = '#ffffff';
       tCtx.fillRect(sx, sy, sw, sh);
-      tCtx.globalCompositeOperation = 'source-over';
+      tCtx.restore();
 
       const rings = r > 6 ? [{ rad: r * 0.5, steps: 8 }, { rad: r, steps: 14 }] : [{ rad: r, steps: 12 }];
       for (const ring of rings) {
@@ -6460,14 +6464,30 @@
       return _maskEraseScratch;
     }
 
-    function applyWandMaskToPreview(stroke, clipR = null) {
-      if (!stroke || !stroke.hasWandMask || !stroke.maskDirty || !stroke.previewCanvas || !state.wandSelection) return;
+    function applyWandMaskToPreview(stroke, clipR = null, force = false) {
+      if (!stroke || !stroke.hasWandMask || (!stroke.maskDirty && !force) || !stroke.previewCanvas || !state.wandSelection || !state.wandSelection.maskCanvas) return;
       const pCtx = stroke.previewCanvas.getContext('2d');
       pCtx.save();
-      pCtx.globalCompositeOperation = 'destination-in';
-      pCtx.globalAlpha = 1;
-      if (clipR) blitSubRect(pCtx, state.wandSelection.maskCanvas, 0, clipR.x, clipR.y, clipR.w, clipR.h);
-      else pCtx.drawImage(state.wandSelection.maskCanvas, 0, 0);
+      if (clipR) {
+        const cw = stroke.previewCanvas.width, ch = stroke.previewCanvas.height;
+        const rx = Math.max(0, Math.floor(clipR.x));
+        const ry = Math.max(0, Math.floor(clipR.y));
+        const ex = Math.min(cw, Math.ceil(clipR.x + clipR.w));
+        const ey = Math.min(ch, Math.ceil(clipR.y + clipR.h));
+        const rw = ex - rx, rh = ey - ry;
+        if (rw > 0 && rh > 0) {
+          pCtx.beginPath();
+          pCtx.rect(rx, ry, rw, rh);
+          pCtx.clip();
+          pCtx.globalCompositeOperation = 'destination-in';
+          pCtx.globalAlpha = 1;
+          pCtx.drawImage(state.wandSelection.maskCanvas, rx, ry, rw, rh, rx, ry, rw, rh);
+        }
+      } else {
+        pCtx.globalCompositeOperation = 'destination-in';
+        pCtx.globalAlpha = 1;
+        pCtx.drawImage(state.wandSelection.maskCanvas, 0, 0);
+      }
       pCtx.restore();
       stroke.maskDirty = false;
     }
@@ -6483,11 +6503,13 @@
       if (sw <= 0 || sh <= 0) return;
       if (stroke.fuchiTransparent || op < 0.999 || useWandMask) {
         const scratch = getFuchiScratchCanvas(w, h), sCtx = scratch.getContext('2d');
+        sCtx.save();
+        sCtx.beginPath(); sCtx.rect(sx, sy, sw, sh); sCtx.clip();
         sCtx.clearRect(sx, sy, sw, sh);
         sCtx.globalCompositeOperation = 'source-over'; sCtx.globalAlpha = 1; sCtx.drawImage(stroke.outerCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
         sCtx.globalCompositeOperation = stroke.fuchiTransparent ? 'destination-out' : 'source-over'; sCtx.drawImage(stroke.innerCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
         if (useWandMask) { sCtx.globalCompositeOperation = 'destination-in'; sCtx.drawImage(state.wandSelection.maskCanvas, sx, sy, sw, sh, sx, sy, sw, sh); }
-        sCtx.globalCompositeOperation = 'source-over';
+        sCtx.restore();
         targetCtx.save(); targetCtx.globalAlpha = op; targetCtx.drawImage(scratch, sx, sy, sw, sh, sx - offsetX, sy, sw, sh); targetCtx.restore();
       } else {
         targetCtx.save(); targetCtx.globalAlpha = 1;
@@ -6778,6 +6800,9 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           const rw = rx2 - rx, rh = ry2 - ry;
           if (rw > 0 && rh > 0) {
             pCtx.save();
+            pCtx.beginPath();
+            pCtx.rect(rx, ry, rw, rh);
+            pCtx.clip();
             pCtx.clearRect(rx, ry, rw, rh);
             pCtx.globalCompositeOperation = 'source-over';
             pCtx.globalAlpha = 1;
@@ -13257,7 +13282,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           activeStroke.lineEndPt = endPt;
           applyRasterSegment(activeStroke.startPt, endPt, ev.pressure || activeStroke.lastPressure || 0.6, ev.timeStamp || performance.now());
         } else flushStrokeEnd(wPt, ev.pressure || activeStroke.lastPressure || 0.3, ev.timeStamp || performance.now());
-        applyWandMaskToPreview(activeStroke);
+        applyWandMaskToPreview(activeStroke, null, true);
         if (activeStroke.isTone) commitToneStroke();
         if (activeStroke.isAlphaBuffered) commitAlphaBufferedStroke();
         if (activeStroke.isMaskedEraser) commitMaskedEraserStroke();
