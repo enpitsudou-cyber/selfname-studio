@@ -16626,7 +16626,7 @@ stageCanvas.addEventListener('pointerleave', () => {
     }
 
     /* =========================================================================
-       10.5 PSD PARSER & LAYER IMPORTER (RGB / Grayscale / CMYK, 8/16-bit, Raw/RLE/ZIP)
+       10.5 PSD PARSER & LAYER IMPORTER (RGB / Grayscale / CMYK / Bitmap / Indexed, 1/8/16-bit, Raw/RLE/ZIP, Lr16)
        ========================================================================= */
     let psdImportState = null;
 
@@ -16690,42 +16690,38 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (typeof DecompressionStream !== 'function') {
         throw new Error('このブラウザはZIP圧縮PSDの展開（DecompressionStream）に未対応です');
       }
-      const ds = new DecompressionStream('deflate');
-      const writer = ds.writable.getWriter();
-      writer.write(compressedBytes);
-      writer.close();
-      const chunks = [];
-      const reader = ds.readable.getReader();
-      let total = 0;
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (value) { chunks.push(value); total += value.length; }
+      const copy = new Uint8Array(compressedBytes.byteLength);
+      copy.set(compressedBytes);
+      try {
+        const ab = await new Response(new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+        return new Uint8Array(ab);
+      } catch (err) {
+        // Fallback: some PSD writers emit raw deflate without zlib header
+        const ab = await new Response(new Blob([copy]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+        return new Uint8Array(ab);
       }
-      const out = new Uint8Array(total);
-      let off = 0;
-      for (const c of chunks) { out.set(c, off); off += c.length; }
-      return out;
     }
 
     async function decodePsdChannelPlane(bytes, view, startPos, dataLen, w, h, depth) {
       const pixelCount = w * h;
-      if (pixelCount <= 0 || dataLen < 2) return new Uint8Array(pixelCount);
+      if (pixelCount <= 0 || dataLen < 2 || startPos + 2 > bytes.length) return new Uint8Array(pixelCount);
+      const is1Bit = depth === 1;
       const bps = depth === 16 ? 2 : 1;
-      const rowByteLen = w * bps;
+      const rowByteLen = is1Bit ? Math.ceil(w / 8) : (w * bps);
+      const expectedBytes = rowByteLen * h;
       const comp = view.getUint16(startPos, false);
       let rawPlane = null;
 
       if (comp === 0) {
         const rawStart = startPos + 2;
-        rawPlane = bytes.subarray(rawStart, Math.min(bytes.length, rawStart + pixelCount * bps));
+        rawPlane = bytes.subarray(rawStart, Math.min(bytes.length, rawStart + expectedBytes));
       } else if (comp === 1) {
         const tablePos = startPos + 2;
         const rowLens = new Uint16Array(h);
         for (let y = 0; y < h; y++) {
           rowLens[y] = (tablePos + y * 2 + 2 <= bytes.length) ? view.getUint16(tablePos + y * 2, false) : 0;
         }
-        rawPlane = new Uint8Array(pixelCount * bps);
+        rawPlane = new Uint8Array(expectedBytes);
         let rPos = tablePos + h * 2;
         for (let y = 0; y < h; y++) {
           const rLen = rowLens[y];
@@ -16738,20 +16734,24 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (comp === 3) {
           if (bps === 1) {
             for (let y = 0; y < h; y++) {
-              const rowOff = y * w;
-              for (let x = 1; x < w; x++) {
-                rawPlane[rowOff + x] = (rawPlane[rowOff + x] + rawPlane[rowOff + x - 1]) & 0xFF;
+              const rowOff = y * rowByteLen;
+              for (let x = 1; x < rowByteLen; x++) {
+                if (rowOff + x < rawPlane.length) {
+                  rawPlane[rowOff + x] = (rawPlane[rowOff + x] + rawPlane[rowOff + x - 1]) & 0xFF;
+                }
               }
             }
           } else if (bps === 2) {
             for (let y = 0; y < h; y++) {
               const rowOff = y * w * 2;
               for (let x = 1; x < w; x++) {
-                const prev = (rawPlane[rowOff + (x - 1) * 2] << 8) | rawPlane[rowOff + (x - 1) * 2 + 1];
-                const cur = (rawPlane[rowOff + x * 2] << 8) | rawPlane[rowOff + x * 2 + 1];
-                const sum = (prev + cur) & 0xFFFF;
-                rawPlane[rowOff + x * 2] = (sum >> 8) & 0xFF;
-                rawPlane[rowOff + x * 2 + 1] = sum & 0xFF;
+                if (rowOff + x * 2 + 1 < rawPlane.length) {
+                  const prev = (rawPlane[rowOff + (x - 1) * 2] << 8) | rawPlane[rowOff + (x - 1) * 2 + 1];
+                  const cur = (rawPlane[rowOff + x * 2] << 8) | rawPlane[rowOff + x * 2 + 1];
+                  const sum = (prev + cur) & 0xFFFF;
+                  rawPlane[rowOff + x * 2] = (sum >> 8) & 0xFF;
+                  rawPlane[rowOff + x * 2 + 1] = sum & 0xFF;
+                }
               }
             }
           }
@@ -16760,12 +16760,26 @@ stageCanvas.addEventListener('pointerleave', () => {
         throw new Error(`未対応のPSD圧縮方式 (compression=${comp}) です`);
       }
 
+      if (is1Bit) {
+        // PSD 1-bit Bitmap: bit 1 = black (0), bit 0 = white (255)
+        const out8 = new Uint8Array(pixelCount);
+        for (let y = 0; y < h; y++) {
+          const rOff = y * rowByteLen;
+          const pOff = y * w;
+          for (let x = 0; x < w; x++) {
+            const bIdx = rOff + (x >> 3);
+            const bit = bIdx < rawPlane.length ? ((rawPlane[bIdx] >> (7 - (x & 7))) & 1) : 0;
+            out8[pOff + x] = bit ? 0 : 255;
+          }
+        }
+        return out8;
+      }
+
       if (bps === 1) {
-        return rawPlane.length >= pixelCount ? rawPlane.subarray(0, pixelCount) : (() => {
-          const padded = new Uint8Array(pixelCount);
-          padded.set(rawPlane);
-          return padded;
-        })();
+        if (rawPlane.length >= pixelCount) return rawPlane.subarray(0, pixelCount);
+        const padded = new Uint8Array(pixelCount);
+        padded.set(rawPlane);
+        return padded;
       }
       // 16-bit -> 8-bit (high byte)
       const out8 = new Uint8Array(pixelCount);
@@ -16775,7 +16789,40 @@ stageCanvas.addEventListener('pointerleave', () => {
       return out8;
     }
 
-    function assemblePsdChannelRgba(chMap, w, h, colorMode, maskInfo = null, layerLeft = 0, layerTop = 0) {
+    function applyPsdMaskPlaneToRgba(dst, w, h, chMask, maskSpec, layerLeft, layerTop) {
+      if (!maskSpec || maskSpec.disabled) return;
+      const mw = maskSpec.w || 0, mh = maskSpec.h || 0;
+      const defVal = maskSpec.defaultColor ?? 255;
+      const invert = !!maskSpec.invert;
+      const mOffX = maskSpec.relative ? (maskSpec.left || 0) : ((maskSpec.left || 0) - layerLeft);
+      const mOffY = maskSpec.relative ? (maskSpec.top || 0) : ((maskSpec.top || 0) - layerTop);
+
+      if (!chMask || mw <= 0 || mh <= 0) {
+        const effDef = invert ? (255 - defVal) : defVal;
+        if (effDef >= 255) return;
+        for (let i = 3; i < dst.length; i += 4) {
+          dst[i] = Math.round((dst[i] * effDef) / 255);
+        }
+        return;
+      }
+
+      for (let y = 0; y < h; y++) {
+        const my = y - mOffY;
+        const rowOff = y * w * 4;
+        const mRowOff = my * mw;
+        const yIn = my >= 0 && my < mh;
+        for (let x = 0; x < w; x++) {
+          const mx = x - mOffX;
+          let mv = (yIn && mx >= 0 && mx < mw) ? chMask[mRowOff + mx] : defVal;
+          if (invert) mv = 255 - mv;
+          const aIdx = rowOff + x * 4 + 3;
+          if (mv === 0) dst[aIdx] = 0;
+          else if (mv < 255) dst[aIdx] = (dst[aIdx] * mv + 127) / 255 | 0;
+        }
+      }
+    }
+
+    function assemblePsdChannelRgba(chMap, w, h, colorMode, maskInfo = null, layerLeft = 0, layerTop = 0, palette = null) {
       const c = createLayerCanvas(Math.max(1, w), Math.max(1, h));
       if (w <= 0 || h <= 0) return c;
       const ctx = c.getContext('2d');
@@ -16785,11 +16832,20 @@ stageCanvas.addEventListener('pointerleave', () => {
       const chA = chMap.get(-1);
       const total = w * h;
 
-      if (colorMode === 1) {
-        // Grayscale
+      if (colorMode === 0 || colorMode === 1) {
+        // Bitmap (1-bit converted to 0/255) or Grayscale
         for (let i = 0, p = 0; i < total; i++, p += 4) {
           const v = ch0 ? ch0[i] : 0;
           dst[p] = v; dst[p + 1] = v; dst[p + 2] = v;
+          dst[p + 3] = chA ? chA[i] : 255;
+        }
+      } else if (colorMode === 2 && palette && palette.length >= 768) {
+        // Indexed Color (256-entry RGB palette: 256 R, 256 G, 256 B)
+        for (let i = 0, p = 0; i < total; i++, p += 4) {
+          const idx = ch0 ? ch0[i] : 0;
+          dst[p]     = palette[idx];
+          dst[p + 1] = palette[256 + idx];
+          dst[p + 2] = palette[512 + idx];
           dst[p + 3] = chA ? chA[i] : 255;
         }
       } else if (colorMode === 4) {
@@ -16814,23 +16870,12 @@ stageCanvas.addEventListener('pointerleave', () => {
         }
       }
 
-      // Apply user layer mask (channel -2) if active
-      const chMask = chMap.get(-2);
-      if (chMask && maskInfo && !maskInfo.disabled) {
-        const mw = maskInfo.w, mh = maskInfo.h;
-        const mOffX = maskInfo.left - layerLeft;
-        const mOffY = maskInfo.top - layerTop;
-        const defVal = maskInfo.defaultColor ?? 255;
-        const invert = !!maskInfo.invert;
-        for (let y = 0; y < h; y++) {
-          const my = y - mOffY;
-          for (let x = 0; x < w; x++) {
-            const mx = x - mOffX;
-            let mv = (mx >= 0 && mx < mw && my >= 0 && my < mh) ? chMask[my * mw + mx] : defVal;
-            if (invert) mv = 255 - mv;
-            const aIdx = (y * w + x) * 4 + 3;
-            dst[aIdx] = Math.round((dst[aIdx] * mv) / 255);
-          }
+      // Apply user layer mask (prefer real user mask -3 if present, otherwise standard mask -2)
+      if (maskInfo) {
+        if (maskInfo.real && chMap.has(-3)) {
+          applyPsdMaskPlaneToRgba(dst, w, h, chMap.get(-3), maskInfo.real, layerLeft, layerTop);
+        } else if (!maskInfo.disabled) {
+          applyPsdMaskPlaneToRgba(dst, w, h, chMap.get(-2), maskInfo, layerLeft, layerTop);
         }
       }
 
@@ -16838,25 +16883,101 @@ stageCanvas.addEventListener('pointerleave', () => {
       return c;
     }
 
-    async function parsePsdMergedFallback(bytes, view, startPos, w, h, channels, depth, colorMode) {
-      if (startPos + 2 > bytes.length) return null;
+    /**
+     * Checks whether a layer covers >=92% of the document with solid opaque white
+     * (so unnamed "Paper / 背景" layers from CSP/MediBang/Photoshop don't cover existing artwork in white).
+     */
+    function isOpaqueWhiteBackgroundCanvas(c, psdW, psdH, drawLeft, drawTop, drawW, drawH) {
+      if (!c || c.width <= 0 || c.height <= 0) return false;
+      const covX = Math.min(psdW, drawLeft + drawW) - Math.max(0, drawLeft);
+      const covY = Math.min(psdH, drawTop + drawH) - Math.max(0, drawTop);
+      if (covX < psdW * 0.92 || covY < psdH * 0.92) return false;
+      try {
+        const probe = createLayerCanvas(24, 24);
+        const pCtx = probe.getContext('2d', { willReadFrequently: true });
+        pCtx.drawImage(c, 0, 0, 24, 24);
+        const data = pCtx.getImageData(0, 0, 24, 24).data;
+        probe.width = 0; probe.height = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 245 || data[i] < 248 || data[i + 1] < 248 || data[i + 2] < 248) return false;
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function downscalePsdCanvas(rawCanvas, targetW, targetH) {
+      const tw = Math.max(1, Math.round(targetW));
+      const th = Math.max(1, Math.round(targetH));
+      if (!rawCanvas || (rawCanvas.width === tw && rawCanvas.height === th)) return rawCanvas;
+      const scaled = createLayerCanvas(tw, th);
+      const sCtx = scaled.getContext('2d');
+      sCtx.imageSmoothingEnabled = true;
+      sCtx.imageSmoothingQuality = 'high';
+      sCtx.drawImage(rawCanvas, 0, 0, tw, th);
+      // Immediately release full-resolution GPU backing store to prevent Chrome silent whiteout on 600dpi PSDs
+      rawCanvas.width = 0;
+      rawCanvas.height = 0;
+      return scaled;
+    }
+
+    function releasePsdParsedCanvases(parsed) {
+      if (!parsed) return;
+      if (Array.isArray(parsed.items)) {
+        for (const it of parsed.items) {
+          if (it && it.canvas) {
+            it.canvas.width = 0;
+            it.canvas.height = 0;
+            it.canvas = null;
+          }
+        }
+      }
+      if (parsed.mergedCanvas) {
+        parsed.mergedCanvas.width = 0;
+        parsed.mergedCanvas.height = 0;
+        parsed.mergedCanvas = null;
+      }
+    }
+
+    async function parsePsdMergedFallback(bytes, view, startPos, w, h, channels, depth, colorMode, hasMergedAlpha = false, palette = null) {
+      if (startPos + 2 > bytes.length || w <= 0 || h <= 0) return null;
       const comp = view.getUint16(startPos, false);
+      const is1Bit = depth === 1;
       const bps = depth === 16 ? 2 : 1;
+      const rowByteLen = is1Bit ? Math.ceil(w / 8) : (w * bps);
+      const planeBytes = rowByteLen * h;
       const pixelCount = w * h;
+      const baseColorCh = (colorMode === 0 || colorMode === 1 || colorMode === 2) ? 1 : colorMode === 4 ? 4 : 3;
+      const needCh = Math.min(channels, baseColorCh + (hasMergedAlpha ? 1 : 0));
       const planes = [];
-      const needCh = Math.min(channels, colorMode === 1 ? 2 : colorMode === 4 ? 5 : 4);
+
+      const convertRawPlaneTo8 = (raw) => {
+        if (is1Bit) {
+          const out8 = new Uint8Array(pixelCount);
+          for (let y = 0; y < h; y++) {
+            const rOff = y * rowByteLen;
+            const pOff = y * w;
+            for (let x = 0; x < w; x++) {
+              const bIdx = rOff + (x >> 3);
+              const bit = bIdx < raw.length ? ((raw[bIdx] >> (7 - (x & 7))) & 1) : 0;
+              out8[pOff + x] = bit ? 0 : 255;
+            }
+          }
+          return out8;
+        }
+        if (bps === 1) return raw;
+        const out8 = new Uint8Array(pixelCount);
+        for (let i = 0; i < pixelCount; i++) out8[i] = i * 2 < raw.length ? raw[i * 2] : 0;
+        return out8;
+      };
 
       if (comp === 0) {
         let pos = startPos + 2;
         for (let ch = 0; ch < needCh; ch++) {
-          const raw = bytes.subarray(pos, Math.min(bytes.length, pos + pixelCount * bps));
-          pos += pixelCount * bps;
-          if (bps === 1) planes.push(raw);
-          else {
-            const out8 = new Uint8Array(pixelCount);
-            for (let i = 0; i < pixelCount; i++) out8[i] = i * 2 < raw.length ? raw[i * 2] : 0;
-            planes.push(out8);
-          }
+          const raw = bytes.subarray(pos, Math.min(bytes.length, pos + planeBytes));
+          pos += planeBytes;
+          planes.push(convertRawPlaneTo8(raw));
         }
       } else if (comp === 1) {
         const tablePos = startPos + 2;
@@ -16866,41 +16987,237 @@ stageCanvas.addEventListener('pointerleave', () => {
           rowLens[i] = (tablePos + i * 2 + 2 <= bytes.length) ? view.getUint16(tablePos + i * 2, false) : 0;
         }
         let rPos = tablePos + totalRows * 2;
-        const rowByteLen = w * bps;
         for (let ch = 0; ch < channels; ch++) {
           if (ch < needCh) {
-            const rawPlane = new Uint8Array(pixelCount * bps);
+            const rawPlane = new Uint8Array(planeBytes);
             for (let y = 0; y < h; y++) {
               const rLen = rowLens[ch * h + y];
               decodePackBitsRow(bytes, rPos, rLen, rawPlane, y * rowByteLen, rowByteLen);
               rPos += rLen;
             }
-            if (bps === 1) planes.push(rawPlane);
-            else {
-              const out8 = new Uint8Array(pixelCount);
-              for (let i = 0; i < pixelCount; i++) out8[i] = rawPlane[i * 2];
-              planes.push(out8);
-            }
+            planes.push(convertRawPlaneTo8(rawPlane));
           } else {
             for (let y = 0; y < h; y++) rPos += rowLens[ch * h + y];
           }
+        }
+      } else if (comp === 2 || comp === 3) {
+        try {
+          const inflated = await inflatePsdZlib(bytes.subarray(startPos + 2));
+          for (let ch = 0; ch < needCh; ch++) {
+            const slice = inflated.subarray(ch * planeBytes, (ch + 1) * planeBytes);
+            planes.push(convertRawPlaneTo8(slice));
+          }
+        } catch (_) {
+          return null;
         }
       } else {
         return null;
       }
 
       const chMap = new Map();
-      if (colorMode === 1) {
-        if (planes[0]) chMap.set(0, planes[0]);
-        if (planes[1]) chMap.set(-1, planes[1]);
-      } else if (colorMode === 4) {
-        for (let i = 0; i < 4; i++) if (planes[i]) chMap.set(i, planes[i]);
-        if (planes[4]) chMap.set(-1, planes[4]);
-      } else {
-        for (let i = 0; i < 3; i++) if (planes[i]) chMap.set(i, planes[i]);
-        if (planes[3]) chMap.set(-1, planes[3]);
+      for (let i = 0; i < baseColorCh; i++) {
+        if (planes[i]) chMap.set(i, planes[i]);
       }
-      return assemblePsdChannelRgba(chMap, w, h, colorMode);
+      if (hasMergedAlpha && planes[baseColorCh]) {
+        chMap.set(-1, planes[baseColorCh]);
+      }
+      return assemblePsdChannelRgba(chMap, w, h, colorMode, null, 0, 0, palette);
+    }
+
+    async function parsePsdLayerInfoBlock(bytes, view, blockStart, blockEnd, width, height, depth, colorMode, workScale, palette) {
+      const readAscii = (off, len) => {
+        let s = '';
+        for (let i = 0; i < len; i++) s += String.fromCharCode(bytes[off + i] || 0);
+        return s;
+      };
+      let pos = blockStart;
+      if (pos + 2 > blockEnd) return { rawRecords: [], hasMergedAlpha: false };
+      const rawLayerCount = view.getInt16(pos, false);
+      const hasMergedAlpha = rawLayerCount < 0;
+      const layerCount = Math.abs(rawLayerCount);
+      pos += 2;
+
+      const rawRecords = [];
+      for (let i = 0; i < layerCount; i++) {
+        if (pos + 18 > blockEnd) break;
+        const top = view.getInt32(pos, false);
+        const left = view.getInt32(pos + 4, false);
+        const bottom = view.getInt32(pos + 8, false);
+        const right = view.getInt32(pos + 12, false);
+        const numCh = view.getUint16(pos + 16, false);
+        pos += 18;
+
+        const chList = [];
+        for (let c = 0; c < numCh; c++) {
+          if (pos + 6 > blockEnd) break;
+          chList.push({
+            id: view.getInt16(pos, false),
+            dataLen: view.getUint32(pos + 2, false)
+          });
+          pos += 6;
+        }
+        if (pos + 16 > blockEnd) break;
+        const blendKey = readAscii(pos + 4, 4);
+        const opacityByte = bytes[pos + 8];
+        const clippingByte = bytes[pos + 9];
+        const flagsByte = bytes[pos + 10];
+        pos += 12;
+
+        const extraLen = view.getUint32(pos, false);
+        pos += 4;
+        const extraEnd = Math.min(blockEnd, pos + extraLen);
+
+        // Layer mask data (supports relative coordinates + 36-byte Real User Mask block)
+        let maskInfo = null;
+        const maskDataLen = (pos + 4 <= extraEnd) ? view.getUint32(pos, false) : 0;
+        pos += 4;
+        if (maskDataLen >= 20 && pos + maskDataLen <= extraEnd) {
+          const mTop = view.getInt32(pos, false);
+          const mLeft = view.getInt32(pos + 4, false);
+          const mBottom = view.getInt32(pos + 8, false);
+          const mRight = view.getInt32(pos + 12, false);
+          const mDef = bytes[pos + 16];
+          const mFlags = bytes[pos + 17];
+          maskInfo = {
+            top: mTop, left: mLeft,
+            w: Math.max(0, mRight - mLeft),
+            h: Math.max(0, mBottom - mTop),
+            defaultColor: mDef,
+            relative: (mFlags & 1) !== 0,
+            disabled: (mFlags & 2) !== 0,
+            invert: (mFlags & 4) !== 0,
+            real: null
+          };
+          if (maskDataLen >= 36) {
+            const rFlags = bytes[pos + 20];
+            const rDef = bytes[pos + 21];
+            const rTop = view.getInt32(pos + 22, false);
+            const rLeft = view.getInt32(pos + 26, false);
+            const rBottom = view.getInt32(pos + 30, false);
+            const rRight = view.getInt32(pos + 34, false);
+            maskInfo.real = {
+              top: rTop, left: rLeft,
+              w: Math.max(0, rRight - rLeft),
+              h: Math.max(0, rBottom - rTop),
+              defaultColor: rDef,
+              relative: (rFlags & 1) !== 0,
+              disabled: (rFlags & 2) !== 0,
+              invert: (rFlags & 4) !== 0
+            };
+          }
+        }
+        pos = Math.min(extraEnd, pos + maskDataLen);
+
+        // Layer blending ranges
+        const blendRangesLen = (pos + 4 <= extraEnd) ? view.getUint32(pos, false) : 0;
+        pos = Math.min(extraEnd, pos + 4 + blendRangesLen);
+
+        // Pascal string name (padded to multiple of 4 bytes)
+        const nameLen = (pos < extraEnd) ? (bytes[pos] || 0) : 0;
+        const pascalName = decodePsdPascalName(bytes.subarray(pos + 1, Math.min(extraEnd, pos + 1 + nameLen)));
+        const paddedNameBytes = Math.ceil((nameLen + 1) / 4) * 4;
+        pos = Math.min(extraEnd, pos + paddedNameBytes);
+
+        // Additional Layer Information (`luni`, `lsct`, `lsdk`, etc.) with resilient 2/4-byte alignment sync
+        let unicodeName = '';
+        let sectionType = 0; // 1=open folder, 2=closed folder, 3=folder end divider
+        let sectionBlendKey = null;
+
+        while (pos + 12 <= extraEnd) {
+          const bSig = readAscii(pos, 4);
+          if (bSig !== '8BIM' && bSig !== '8B64') break;
+          const bKey = readAscii(pos + 4, 4);
+          const bLen = view.getUint32(pos + 8, false);
+          const bDataStart = pos + 12;
+          if (bDataStart + bLen > extraEnd) break;
+
+          if (bKey === 'luni' && bLen >= 4) {
+            const uLen = view.getUint32(bDataStart, false);
+            unicodeName = decodeUtf16BeString(view, bDataStart + 4, uLen);
+          } else if ((bKey === 'lsct' || bKey === 'lsdk') && bLen >= 4) {
+            sectionType = view.getUint32(bDataStart, false);
+            if (bLen >= 12 && readAscii(bDataStart + 4, 4) === '8BIM') {
+              sectionBlendKey = readAscii(bDataStart + 8, 4);
+            }
+          }
+
+          // Advance & sync to next 8BIM/8B64 header across 0..3 bytes of alignment padding
+          let nextPos = bDataStart + bLen;
+          if (nextPos + 4 <= extraEnd) {
+            let synced = false;
+            for (let pad = 0; pad <= 3; pad++) {
+              if (nextPos + pad + 4 <= extraEnd) {
+                const peek = readAscii(nextPos + pad, 4);
+                if (peek === '8BIM' || peek === '8B64') {
+                  nextPos += pad;
+                  synced = true;
+                  break;
+                }
+              }
+            }
+            if (!synced && (bLen & 1) === 1 && nextPos < extraEnd) nextPos += 1;
+          }
+          pos = nextPos;
+        }
+        pos = extraEnd;
+
+        rawRecords.push({
+          index: i,
+          name: unicodeName || pascalName || `Layer ${i + 1}`,
+          top, left, bottom, right,
+          w: Math.max(0, right - left),
+          h: Math.max(0, bottom - top),
+          chList,
+          blendKey: sectionBlendKey || blendKey,
+          opacity: opacityByte / 255,
+          clipping: clippingByte !== 0,
+          visible: (flagsByte & 2) === 0,
+          sectionType,
+          maskInfo,
+          canvas: null,
+          drawLeft: left,
+          drawTop: top,
+          drawW: Math.max(0, right - left),
+          drawH: Math.max(0, bottom - top)
+        });
+      }
+
+      // Decode channel image data for each layer (bottom-to-top) and immediately downscale to workScale
+      for (const rec of rawRecords) {
+        const chMap = new Map();
+        const isDivider = rec.sectionType === 1 || rec.sectionType === 2 || rec.sectionType === 3;
+        for (const ch of rec.chList) {
+          const chStart = pos;
+          pos += ch.dataLen;
+          if (isDivider || ch.dataLen < 2 || chStart >= bytes.length) continue;
+          try {
+            if (ch.id === -3 && rec.maskInfo && rec.maskInfo.real && rec.maskInfo.real.w > 0 && rec.maskInfo.real.h > 0) {
+              chMap.set(-3, await decodePsdChannelPlane(bytes, view, chStart, ch.dataLen, rec.maskInfo.real.w, rec.maskInfo.real.h, depth));
+            } else if (ch.id === -2 && rec.maskInfo && rec.maskInfo.w > 0 && rec.maskInfo.h > 0) {
+              chMap.set(-2, await decodePsdChannelPlane(bytes, view, chStart, ch.dataLen, rec.maskInfo.w, rec.maskInfo.h, depth));
+            } else if ((ch.id === -1 || ch.id >= 0) && rec.w > 0 && rec.h > 0) {
+              chMap.set(ch.id, await decodePsdChannelPlane(bytes, view, chStart, ch.dataLen, rec.w, rec.h, depth));
+            }
+          } catch (_) {
+            // Skip malformed single channel instead of aborting entire PSD
+          }
+        }
+
+        if (!isDivider && rec.w > 0 && rec.h > 0) {
+          const rawCanvas = assemblePsdChannelRgba(chMap, rec.w, rec.h, colorMode, rec.maskInfo, rec.left, rec.top, palette);
+          if (isCanvasNonEmpty(rawCanvas)) {
+            const targetW = Math.max(1, Math.round(rec.w * workScale));
+            const targetH = Math.max(1, Math.round(rec.h * workScale));
+            rec.canvas = downscalePsdCanvas(rawCanvas, targetW, targetH);
+          } else {
+            rawCanvas.width = 0;
+            rawCanvas.height = 0;
+            rec.canvas = null;
+          }
+        }
+      }
+
+      return { rawRecords, hasMergedAlpha };
     }
 
     async function parsePsdArrayBuffer(arrayBuffer) {
@@ -16926,18 +17243,23 @@ stageCanvas.addEventListener('pointerleave', () => {
       const depth = view.getUint16(22, false);
       const colorMode = view.getUint16(24, false);
 
-      if (depth !== 8 && depth !== 16) {
-        throw new Error(`未対応の色深度 (${depth}bit) です。8bit または 16bit のPSDに対応しています`);
+      if (depth !== 1 && depth !== 8 && depth !== 16) {
+        throw new Error(`未対応の色深度 (${depth}bit) です。1bit / 8bit / 16bit のPSDに対応しています`);
       }
-      if (colorMode !== 1 && colorMode !== 3 && colorMode !== 4) {
-        throw new Error(`未対応のカラーモード (mode=${colorMode}) です。RGB / グレースケール / CMYK に対応しています`);
+      if (colorMode !== 0 && colorMode !== 1 && colorMode !== 2 && colorMode !== 3 && colorMode !== 4) {
+        throw new Error(`未対応のカラーモード (mode=${colorMode}) です。RGB / グレースケール / モノクロ2値 / CMYK / インデックスに対応しています`);
       }
 
-      const colorModeLabel = colorMode === 1 ? 'グレースケール' : colorMode === 4 ? 'CMYK' : 'RGB';
+      const colorModeLabel = colorMode === 0 ? 'モノクロ2値' : colorMode === 1 ? 'グレースケール' : colorMode === 2 ? 'インデックス' : colorMode === 4 ? 'CMYK' : 'RGB';
+      const workScale = Math.min(1, 2400 / Math.max(1, width, height));
       let pos = 26;
 
-      // 1. Color Mode Data
+      // 1. Color Mode Data (Indexed palette if colorMode === 2)
       const colorModeLen = view.getUint32(pos, false);
+      let palette = null;
+      if (colorMode === 2 && colorModeLen >= 768) {
+        palette = bytes.subarray(pos + 4, pos + 4 + 768);
+      }
       pos += 4 + colorModeLen;
 
       // 2. Image Resources
@@ -16946,154 +17268,62 @@ stageCanvas.addEventListener('pointerleave', () => {
 
       // 3. Layer and Mask Information
       const layerMaskLen = view.getUint32(pos, false);
-      const layerMaskEnd = pos + 4 + layerMaskLen;
+      const layerMaskEnd = Math.min(bytes.length, pos + 4 + layerMaskLen);
       pos += 4;
 
-      const rawRecords = [];
+      let rawRecords = [];
+      let hasMergedAlpha = false;
 
       if (layerMaskLen > 0 && pos + 4 <= layerMaskEnd) {
         const layerInfoLen = view.getUint32(pos, false);
-        const layerInfoEnd = pos + 4 + layerInfoLen;
-        pos += 4;
+        const layerInfoStart = pos + 4;
+        const layerInfoEnd = Math.min(layerMaskEnd, layerInfoStart + layerInfoLen);
+        pos = layerInfoStart;
 
         if (layerInfoLen > 0 && pos + 2 <= layerInfoEnd) {
-          const rawLayerCount = view.getInt16(pos, false);
-          const layerCount = Math.abs(rawLayerCount);
-          pos += 2;
+          const parsedBlock = await parsePsdLayerInfoBlock(bytes, view, layerInfoStart, layerInfoEnd, width, height, depth, colorMode, workScale, palette);
+          rawRecords = parsedBlock.rawRecords;
+          hasMergedAlpha = parsedBlock.hasMergedAlpha;
+        }
 
-          for (let i = 0; i < layerCount; i++) {
-            const top = view.getInt32(pos, false);
-            const left = view.getInt32(pos + 4, false);
-            const bottom = view.getInt32(pos + 8, false);
-            const right = view.getInt32(pos + 12, false);
-            const numCh = view.getUint16(pos + 16, false);
-            pos += 18;
-
-            const chList = [];
-            for (let c = 0; c < numCh; c++) {
-              chList.push({
-                id: view.getInt16(pos, false),
-                dataLen: view.getUint32(pos + 2, false)
-              });
-              pos += 6;
-            }
-
-            const blendSig = readAscii(pos, 4);
-            const blendKey = readAscii(pos + 4, 4);
-            const opacityByte = bytes[pos + 8];
-            const clippingByte = bytes[pos + 9];
-            const flagsByte = bytes[pos + 10];
-            pos += 12;
-
-            const extraLen = view.getUint32(pos, false);
-            pos += 4;
-            const extraEnd = Math.min(layerInfoEnd, pos + extraLen);
-
-            // Layer mask data
-            let maskInfo = null;
-            const maskDataLen = view.getUint32(pos, false);
-            pos += 4;
-            if (maskDataLen >= 20) {
-              const mTop = view.getInt32(pos, false);
-              const mLeft = view.getInt32(pos + 4, false);
-              const mBottom = view.getInt32(pos + 8, false);
-              const mRight = view.getInt32(pos + 12, false);
-              const mDef = bytes[pos + 16];
-              const mFlags = bytes[pos + 17];
-              maskInfo = {
-                top: mTop, left: mLeft,
-                w: Math.max(0, mRight - mLeft),
-                h: Math.max(0, mBottom - mTop),
-                defaultColor: mDef,
-                disabled: (mFlags & 2) !== 0,
-                invert: (mFlags & 4) !== 0
-              };
-            }
-            pos += maskDataLen;
-
-            // Layer blending ranges
-            const blendRangesLen = view.getUint32(pos, false);
-            pos += 4 + blendRangesLen;
-
-            // Pascal string name (padded to multiple of 4 bytes)
-            const nameLen = bytes[pos] || 0;
-            const pascalName = decodePsdPascalName(bytes.subarray(pos + 1, pos + 1 + nameLen));
-            const paddedNameBytes = Math.ceil((nameLen + 1) / 4) * 4;
-            pos += paddedNameBytes;
-
-            // Additional Layer Information (Unicode name `luni`, Folder section divider `lsct`/`lsdk`)
-            let unicodeName = '';
-            let sectionType = 0; // 1=open folder, 2=closed folder, 3=folder end divider
-            let sectionBlendKey = null;
-
-            while (pos + 12 <= extraEnd) {
-              const bSig = readAscii(pos, 4);
-              if (bSig !== '8BIM' && bSig !== '8B64') break;
-              const bKey = readAscii(pos + 4, 4);
-              const bLen = view.getUint32(pos + 8, false);
-              const bDataStart = pos + 12;
-              if (bDataStart + bLen > extraEnd) break;
-
-              if (bKey === 'luni' && bLen >= 4) {
-                const uLen = view.getUint32(bDataStart, false);
-                unicodeName = decodeUtf16BeString(view, bDataStart + 4, uLen);
-              } else if ((bKey === 'lsct' || bKey === 'lsdk') && bLen >= 4) {
-                sectionType = view.getUint32(bDataStart, false);
-                if (bLen >= 12 && readAscii(bDataStart + 4, 4) === '8BIM') {
-                  sectionBlendKey = readAscii(bDataStart + 8, 4);
-                }
-              }
-
-              // Advance with even-byte alignment
-              pos = bDataStart + bLen;
-              if ((bLen & 1) === 1 && pos < extraEnd) {
-                const peek = readAscii(pos, 4);
-                if (peek !== '8BIM' && peek !== '8B64') pos += 1;
-              }
-            }
-            pos = extraEnd;
-
-            rawRecords.push({
-              index: i,
-              name: unicodeName || pascalName || `Layer ${i + 1}`,
-              top, left, bottom, right,
-              w: Math.max(0, right - left),
-              h: Math.max(0, bottom - top),
-              chList,
-              blendKey: sectionBlendKey || blendKey,
-              opacity: opacityByte / 255,
-              clipping: clippingByte !== 0,
-              visible: (flagsByte & 2) === 0,
-              sectionType,
-              maskInfo,
-              canvas: null
-            });
+        // Fallback for 16-bit PSDs storing layers inside Global Additional Layer Information (`Lr16` / `Layr`)
+        if (rawRecords.length === 0) {
+          let gPos = layerInfoEnd;
+          if (gPos + 4 <= layerMaskEnd) {
+            const globalMaskLen = view.getUint32(gPos, false);
+            gPos = Math.min(layerMaskEnd, gPos + 4 + globalMaskLen);
           }
-
-          // Decode channel image data for each layer (in file order: bottom-to-top)
-          for (const rec of rawRecords) {
-            const chMap = new Map();
-            const isDivider = rec.sectionType === 1 || rec.sectionType === 2 || rec.sectionType === 3;
-            for (const ch of rec.chList) {
-              const chStart = pos;
-              pos += ch.dataLen;
-              if (isDivider || ch.dataLen < 2) continue;
-              if (ch.id === -2 && rec.maskInfo && rec.maskInfo.w > 0 && rec.maskInfo.h > 0) {
-                chMap.set(-2, await decodePsdChannelPlane(bytes, view, chStart, ch.dataLen, rec.maskInfo.w, rec.maskInfo.h, depth));
-              } else if ((ch.id === -1 || ch.id >= 0) && rec.w > 0 && rec.h > 0) {
-                chMap.set(ch.id, await decodePsdChannelPlane(bytes, view, chStart, ch.dataLen, rec.w, rec.h, depth));
+          while (gPos + 12 <= layerMaskEnd) {
+            const bSig = readAscii(gPos, 4);
+            if (bSig !== '8BIM' && bSig !== '8B64') {
+              // Try advancing by 1..3 bytes to resync
+              let resynced = false;
+              for (let pad = 1; pad <= 3 && gPos + pad + 4 <= layerMaskEnd; pad++) {
+                const pk = readAscii(gPos + pad, 4);
+                if (pk === '8BIM' || pk === '8B64') { gPos += pad; resynced = true; break; }
+              }
+              if (!resynced) break;
+              continue;
+            }
+            const bKey = readAscii(gPos + 4, 4);
+            const bLen = view.getUint32(gPos + 8, false);
+            const bDataStart = gPos + 12;
+            const bDataEnd = Math.min(layerMaskEnd, bDataStart + bLen);
+            if ((bKey === 'Lr16' || bKey === 'Layr') && bLen > 2) {
+              const parsedBlock = await parsePsdLayerInfoBlock(bytes, view, bDataStart, bDataEnd, width, height, depth, colorMode, workScale, palette);
+              if (parsedBlock.rawRecords.length > 0) {
+                rawRecords = parsedBlock.rawRecords;
+                hasMergedAlpha = parsedBlock.hasMergedAlpha;
+                break;
               }
             }
-
-            if (!isDivider && rec.w > 0 && rec.h > 0) {
-              rec.canvas = assemblePsdChannelRgba(chMap, rec.w, rec.h, colorMode, rec.maskInfo, rec.left, rec.top);
-            }
+            gPos = bDataEnd;
+            if ((bLen & 1) === 1 && gPos < layerMaskEnd) gPos += 1;
           }
         }
       }
 
       // Build top-to-bottom structured list (PSD records are bottom-to-top, so reverse!)
-      // In top-to-bottom order: folder start (sectionType 1 or 2) comes FIRST, children follow, sectionType 3 closes folder.
       const topToBottom = [...rawRecords].reverse();
       const items = [];
       const folderStack = [];
@@ -17108,7 +17338,7 @@ stageCanvas.addEventListener('pointerleave', () => {
             parentId: parentFld ? parentFld.id : null,
             name: rec.name || 'フォルダ',
             visible: rec.visible,
-            opacity: rec.opacity,
+            opacity: Math.max(0.05, Math.min(1, rec.opacity)),
             blendMode: mapPsdBlendMode(rec.blendKey, true),
             clipping: rec.clipping,
             collapsed: rec.sectionType === 2,
@@ -17120,12 +17350,12 @@ stageCanvas.addEventListener('pointerleave', () => {
           if (folderStack.length > 0) folderStack.pop();
         } else {
           const activeFld = folderStack.length > 0 ? folderStack[folderStack.length - 1] : null;
-          const fullCanvas = createLayerCanvas(width, height);
-          if (rec.canvas && rec.w > 0 && rec.h > 0) {
-            fullCanvas.getContext('2d').drawImage(rec.canvas, rec.left, rec.top);
-          }
           const lowerName = (rec.name || '').trim().toLowerCase();
-          const looksLikePaperBg = (lowerName === 'paper' || lowerName === '背景' || lowerName === 'background' || lowerName === '用紙');
+          const nameLooksLikePaper = /^(paper|背景|background|用紙|白紙|白背景|canvas)(\s*\d+)?$/i.test(lowerName);
+          const isEmpty = !rec.canvas || rec.w === 0 || rec.h === 0;
+          const solidWhiteBg = !isEmpty && isOpaqueWhiteBackgroundCanvas(rec.canvas, width, height, rec.drawLeft, rec.drawTop, rec.drawW, rec.drawH);
+          const looksLikePaperBg = nameLooksLikePaper || solidWhiteBg;
+
           items.push({
             id: uid('psdlyr'),
             type: 'layer',
@@ -17135,23 +17365,30 @@ stageCanvas.addEventListener('pointerleave', () => {
             opacity: Math.max(0.05, Math.min(1, rec.opacity)),
             blendMode: mapPsdBlendMode(rec.blendKey, false),
             clipping: rec.clipping,
-            empty: !rec.canvas || rec.w === 0 || rec.h === 0,
+            empty: isEmpty,
             looksLikePaperBg,
-            selected: !looksLikePaperBg,
-            canvas: fullCanvas
+            selected: !looksLikePaperBg && !isEmpty,
+            canvas: rec.canvas,
+            drawLeft: rec.drawLeft,
+            drawTop: rec.drawTop,
+            drawW: rec.drawW,
+            drawH: rec.drawH
           });
         }
       }
 
-      // Fallback: if PSD has no layers (flattened PSD), read Merged Image Data section
-      if (items.filter(it => it.type === 'layer').length === 0) {
-        const merged = await parsePsdMergedFallback(bytes, view, layerMaskEnd, width, height, channels, depth, colorMode);
-        if (merged) {
+      // Parse Merged Image Data if no non-empty layers were decoded (flattened PSD or special-effect-only PSD)
+      let mergedCanvas = null;
+      const nonEmptyLayers = items.filter(it => it.type === 'layer' && !it.empty);
+      if (nonEmptyLayers.length === 0) {
+        const rawMerged = await parsePsdMergedFallback(bytes, view, layerMaskEnd, width, height, channels, depth, colorMode, hasMergedAlpha, palette);
+        if (rawMerged && isCanvasNonEmpty(rawMerged)) {
+          mergedCanvas = downscalePsdCanvas(rawMerged, Math.max(1, Math.round(width * workScale)), Math.max(1, Math.round(height * workScale)));
           items.push({
             id: uid('psdlyr'),
             type: 'layer',
             parentId: null,
-            name: '統合画像',
+            name: '統合画像（PSDプレビュー）',
             visible: true,
             opacity: 1,
             blendMode: 'source-over',
@@ -17159,23 +17396,33 @@ stageCanvas.addEventListener('pointerleave', () => {
             empty: false,
             looksLikePaperBg: false,
             selected: true,
-            canvas: merged
+            canvas: mergedCanvas,
+            drawLeft: 0,
+            drawTop: 0,
+            drawW: width,
+            drawH: height
           });
+        } else if (rawMerged) {
+          rawMerged.width = 0;
+          rawMerged.height = 0;
         }
       }
 
-      // If every single layer was skipped by default (e.g. only Paper layer), select all layers
+      // If every single layer was deselected by default (e.g. only Paper layer), select all non-empty layers (or all layers)
       const layerItems = items.filter(it => it.type === 'layer');
       if (layerItems.length > 0 && !layerItems.some(it => it.selected)) {
-        layerItems.forEach(it => { it.selected = true; });
+        const targets = layerItems.filter(it => !it.empty);
+        (targets.length ? targets : layerItems).forEach(it => { it.selected = true; });
       }
 
       return {
         width,
         height,
         depth,
+        workScale,
         colorModeLabel,
-        items
+        items,
+        mergedCanvas
       };
     }
 
@@ -17199,13 +17446,49 @@ stageCanvas.addEventListener('pointerleave', () => {
       return { cx, cy, scale, drawW: psdW * scale, drawH: psdH * scale };
     }
 
-    function renderPsdLayerThumbDataURL(srcCanvas, maxDim = 44) {
-      const scale = Math.min(maxDim / Math.max(1, srcCanvas.width), maxDim / Math.max(1, srcCanvas.height));
-      const tw = Math.max(1, Math.round(srcCanvas.width * scale));
-      const th = Math.max(1, Math.round(srcCanvas.height * scale));
+    function drawPsdItemIntoDocCtx(ctx, item, parsed) {
+      if (!item || item.empty || !item.canvas) return;
+      const dl = item.drawLeft ?? 0;
+      const dt = item.drawTop ?? 0;
+      const dw = item.drawW ?? parsed.width;
+      const dh = item.drawH ?? parsed.height;
+      if (dw <= 0 || dh <= 0) return;
+      ctx.drawImage(item.canvas, dl, dt, dw, dh);
+    }
+
+    function renderPsdLayerThumbDataURL(item, parsed, maxDim = 44) {
+      const scale = Math.min(maxDim / Math.max(1, parsed.width), maxDim / Math.max(1, parsed.height));
+      const tw = Math.max(1, Math.round(parsed.width * scale));
+      const th = Math.max(1, Math.round(parsed.height * scale));
       const c = createLayerCanvas(tw, th);
-      c.getContext('2d').drawImage(srcCanvas, 0, 0, tw, th);
-      return c.toDataURL('image/png');
+      if (item && !item.empty && item.canvas) {
+        const ctx = c.getContext('2d');
+        ctx.save();
+        ctx.scale(scale, scale);
+        drawPsdItemIntoDocCtx(ctx, item, parsed);
+        ctx.restore();
+      }
+      const url = c.toDataURL('image/png');
+      c.width = 0; c.height = 0;
+      return url;
+    }
+
+    function getPsdItemAncestors(item, folderMap) {
+      const out = [];
+      let pid = item && item.parentId ? item.parentId : null;
+      const seen = new Set();
+      while (pid && !seen.has(pid)) {
+        seen.add(pid);
+        const f = folderMap.get(pid);
+        if (!f) break;
+        out.push(f);
+        pid = f.parentId || null;
+      }
+      return out;
+    }
+
+    function getPsdFolderDescendantLayers(folderId, items, folderMap) {
+      return items.filter(it => it.type === 'layer' && getPsdItemAncestors(it, folderMap).some(f => f.id === folderId));
     }
 
     function ensurePsdImportModal() {
@@ -17257,9 +17540,13 @@ stageCanvas.addEventListener('pointerleave', () => {
                     <input id="psd-imp-flatten" type="checkbox" class="accent-cyan-400" />
                     <span>選択レイヤーを1枚に結合</span>
                   </label>
-                  <label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#16161b] border border-[#34343c] cursor-pointer select-none sm:col-span-2">
+                  <label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#16161b] border border-[#34343c] cursor-pointer select-none">
                     <input id="psd-imp-above-panels" type="checkbox" class="accent-emerald-400" />
-                    <span>コマ枠より上（枠またぎ位置）に配置する</span>
+                    <span>コマ枠より上に配置</span>
+                  </label>
+                  <label class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#16161b] border border-[#34343c] cursor-pointer select-none" title="PSD側で非表示だったレイヤーも表示ONにして取り込みます">
+                    <input id="psd-imp-force-visible" type="checkbox" class="accent-sky-400" />
+                    <span>非表示も表示ONで取込</span>
                   </label>
                 </div>
               </div>
@@ -17291,6 +17578,9 @@ stageCanvas.addEventListener('pointerleave', () => {
       document.body.appendChild(modal);
 
       const closeModal = () => {
+        if (psdImportState && psdImportState.parsed) {
+          releasePsdParsedCanvases(psdImportState.parsed);
+        }
         modal.classList.add('hidden');
         modal.classList.remove('flex');
         psdImportState = null;
@@ -17315,6 +17605,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       modal.querySelector('#psd-imp-keep-folders').onchange = (e) => {
         if (!psdImportState) return;
         psdImportState.keepFolders = e.target.checked;
+        renderPsdImportPreview();
       };
       modal.querySelector('#psd-imp-flatten').onchange = (e) => {
         if (!psdImportState) return;
@@ -17325,16 +17616,30 @@ stageCanvas.addEventListener('pointerleave', () => {
         if (!psdImportState) return;
         psdImportState.abovePanels = e.target.checked;
       };
+      modal.querySelector('#psd-imp-force-visible').onchange = (e) => {
+        if (!psdImportState) return;
+        psdImportState.forceVisible = e.target.checked;
+        renderPsdImportPreview();
+      };
 
       modal.querySelector('#psd-imp-sel-all').onclick = () => {
         if (!psdImportState) return;
-        psdImportState.parsed.items.forEach(it => { if (it.type === 'layer') it.selected = true; });
+        psdImportState.parsed.items.forEach(it => { if (it.type === 'layer') it.selected = !it.looksLikePaperBg; });
+        if (!psdImportState.parsed.items.some(it => it.type === 'layer' && it.selected)) {
+          psdImportState.parsed.items.forEach(it => { if (it.type === 'layer') it.selected = true; });
+        }
         renderPsdImportLayerList();
         renderPsdImportPreview();
       };
       modal.querySelector('#psd-imp-sel-vis').onclick = () => {
         if (!psdImportState) return;
-        psdImportState.parsed.items.forEach(it => { if (it.type === 'layer') it.selected = !!it.visible && !it.looksLikePaperBg; });
+        const folderMap = new Map(psdImportState.parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
+        psdImportState.parsed.items.forEach(it => {
+          if (it.type === 'layer') {
+            const ancVis = getPsdItemAncestors(it, folderMap).every(f => f.visible);
+            it.selected = !!it.visible && ancVis && !it.looksLikePaperBg && !it.empty;
+          }
+        });
         renderPsdImportLayerList();
         renderPsdImportPreview();
       };
@@ -17384,11 +17689,18 @@ stageCanvas.addEventListener('pointerleave', () => {
       const list = modal.querySelector('#psd-imp-layer-list');
       list.innerHTML = '';
 
-      for (const item of psdImportState.parsed.items) {
+      const items = psdImportState.parsed.items;
+      const folderMap = new Map(items.filter(it => it.type === 'folder').map(f => [f.id, f]));
+
+      for (const item of items) {
+        const depth = getPsdItemAncestors(item, folderMap).length;
+        const indentPx = Math.min(depth, 5) * 14;
+
         if (item.type === 'folder') {
-          const kids = psdImportState.parsed.items.filter(x => x.type === 'layer' && x.parentId === item.id);
+          const kids = getPsdFolderDescendantLayers(item.id, items, folderMap);
           const allSel = kids.length > 0 && kids.every(k => k.selected);
           const row = document.createElement('div');
+          if (indentPx > 0) row.style.marginLeft = `${indentPx}px`;
           row.className = 'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#27221d] border border-amber-500/35';
           row.innerHTML = `
             <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
@@ -17412,11 +17724,12 @@ stageCanvas.addEventListener('pointerleave', () => {
           continue;
         }
 
-        const thumbUrl = item._thumbUrl || (item._thumbUrl = renderPsdLayerThumbDataURL(item.canvas, 42));
+        const thumbUrl = item._thumbUrl || (item._thumbUrl = renderPsdLayerThumbDataURL(item, psdImportState.parsed, 42));
         const row = document.createElement('label');
+        if (indentPx > 0) row.style.marginLeft = `${indentPx}px`;
         row.className = `flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border cursor-pointer transition ${
           item.selected ? 'bg-[#262b36] border-cyan-500/50' : 'bg-[#212127] border-[#34343c] opacity-60 hover:opacity-85'
-        } ${item.parentId ? 'ml-4 border-l-2 border-l-amber-500/55' : ''}`;
+        } ${depth > 0 ? 'border-l-2 border-l-amber-500/55' : ''}`;
 
         row.innerHTML = `
           <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -17432,7 +17745,7 @@ stageCanvas.addEventListener('pointerleave', () => {
                 <span>${Math.round(item.opacity * 100)}%</span>
                 ${!item.visible ? '<span class="px-1 rounded bg-slate-700 text-slate-300">PSD非表示</span>' : ''}
                 ${item.empty ? '<span class="px-1 rounded bg-slate-800 text-slate-400">空</span>' : ''}
-                ${item.looksLikePaperBg ? '<span class="px-1 rounded bg-amber-500/20 text-amber-300">背景候補</span>' : ''}
+                ${item.looksLikePaperBg ? '<span class="px-1 rounded bg-amber-500/20 text-amber-300">白背景候補</span>' : ''}
               </div>
             </div>
           </div>
@@ -17441,7 +17754,7 @@ stageCanvas.addEventListener('pointerleave', () => {
           item.selected = e.target.checked;
           row.className = `flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border cursor-pointer transition ${
             item.selected ? 'bg-[#262b36] border-cyan-500/50' : 'bg-[#212127] border-[#34343c] opacity-60 hover:opacity-85'
-          } ${item.parentId ? 'ml-4 border-l-2 border-l-amber-500/55' : ''}`;
+          } ${depth > 0 ? 'border-l-2 border-l-amber-500/55' : ''}`;
           syncPsdImportControls();
           renderPsdImportPreview();
         };
@@ -17456,7 +17769,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (!modal || !psdImportState || !state.project) return;
       const preset = getPreset();
       const page = state.project.pages[psdImportState.pageIdx];
-      const { parsed, fitMode, scalePct } = psdImportState;
+      const { parsed, fitMode, scalePct, forceVisible, keepFolders } = psdImportState;
       const tf = computePsdPlacementTransform(parsed.width, parsed.height, preset, fitMode, scalePct);
 
       const pScale = 440 / preset.canvasH;
@@ -17470,21 +17783,25 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (page) renderSinglePageToContext(ctx, page, preset, 0, false);
       else { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, preset.canvasW, preset.canvasH); }
 
-      // Draw selected PSD layers bottom-to-top
+      // Draw selected PSD layers bottom-to-top honoring nested ancestor visibility & opacity
       const selectedLayers = parsed.items.filter(it => it.type === 'layer' && it.selected).reverse();
       const folderMap = new Map(parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
+      let drawnCount = 0;
       for (const lyr of selectedLayers) {
-        if (!lyr.visible || lyr.empty) continue;
-        const parentFld = lyr.parentId ? folderMap.get(lyr.parentId) : null;
-        if (parentFld && !parentFld.visible) continue;
-        const effOp = (lyr.opacity ?? 1) * (parentFld ? (parentFld.opacity ?? 1) : 1);
+        if (lyr.empty || !lyr.canvas) continue;
+        const ancs = keepFolders ? getPsdItemAncestors(lyr, folderMap) : [];
+        if (!forceVisible && (!lyr.visible || ancs.some(f => !f.visible))) continue;
+        let effOp = lyr.opacity ?? 1;
+        for (const f of ancs) effOp *= (f.opacity ?? 1);
         ctx.save();
         ctx.globalAlpha = effOp;
         ctx.globalCompositeOperation = lyr.blendMode || 'source-over';
         ctx.translate(tf.cx, tf.cy);
         ctx.scale(tf.scale, tf.scale);
-        ctx.drawImage(lyr.canvas, -parsed.width * 0.5, -parsed.height * 0.5);
+        ctx.translate(-parsed.width * 0.5, -parsed.height * 0.5);
+        drawPsdItemIntoDocCtx(ctx, lyr, parsed);
         ctx.restore();
+        drawnCount++;
       }
 
       // Draw faint inner frame guide
@@ -17497,7 +17814,9 @@ stageCanvas.addEventListener('pointerleave', () => {
 
       const cap = modal.querySelector('#psd-imp-preview-caption');
       if (cap) {
-        cap.textContent = `PSD ${parsed.width}×${parsed.height}px → 配置 ${Math.round(tf.drawW)}×${Math.round(tf.drawH)}px`;
+        const scaleNote = parsed.workScale < 0.999 ? `（軽量化 ${Math.round(parsed.workScale * 100)}%）` : '';
+        const hiddenHint = drawnCount === 0 && selectedLayers.length > 0 ? ' ※非表示のみ選択中' : '';
+        cap.textContent = `PSD ${parsed.width}×${parsed.height}px${scaleNote} → 配置 ${Math.round(tf.drawW)}×${Math.round(tf.drawH)}px${hiddenHint}`;
       }
     }
 
@@ -17505,6 +17824,10 @@ stageCanvas.addEventListener('pointerleave', () => {
       if (!state.project) return;
       const modal = ensurePsdImportModal();
       const hasFolders = parsed.items.some(it => it.type === 'folder');
+      const folderMap = new Map(parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
+      const selLayers = parsed.items.filter(it => it.type === 'layer' && it.selected && !it.empty);
+      const anyEffectivelyVisible = selLayers.some(l => l.visible && getPsdItemAncestors(l, folderMap).every(f => f.visible));
+
       psdImportState = {
         parsed,
         fileName: fileName || 'import.psd',
@@ -17513,7 +17836,8 @@ stageCanvas.addEventListener('pointerleave', () => {
         scalePct: 100,
         keepFolders: hasFolders,
         flatten: false,
-        abovePanels: false
+        abovePanels: false,
+        forceVisible: selLayers.length > 0 && !anyEffectivelyVisible
       };
 
       const metaEl = modal.querySelector('#psd-imp-meta');
@@ -17525,6 +17849,7 @@ stageCanvas.addEventListener('pointerleave', () => {
       modal.querySelector('#psd-imp-keep-folders').checked = psdImportState.keepFolders;
       modal.querySelector('#psd-imp-flatten').checked = false;
       modal.querySelector('#psd-imp-above-panels').checked = false;
+      modal.querySelector('#psd-imp-force-visible').checked = psdImportState.forceVisible;
 
       modal.classList.remove('hidden');
       modal.classList.add('flex');
@@ -17534,7 +17859,7 @@ stageCanvas.addEventListener('pointerleave', () => {
 
     function commitPsdImport() {
       if (!psdImportState || !state.project) return;
-      const { parsed, fileName, pageIdx, fitMode, scalePct, keepFolders, flatten, abovePanels } = psdImportState;
+      const { parsed, fileName, pageIdx, fitMode, scalePct, keepFolders, flatten, abovePanels, forceVisible } = psdImportState;
       const page = state.project.pages[pageIdx];
       if (!page) return;
       const preset = getPreset();
@@ -17543,29 +17868,32 @@ stageCanvas.addEventListener('pointerleave', () => {
       const selectedLayersTopDown = parsed.items.filter(it => it.type === 'layer' && it.selected);
       if (!selectedLayersTopDown.length) return;
 
-      const defs = getLayerDefs();
+      const defs = getPageLayerDefs(page);
       let customCount = defs.filter(l => isDrawableLayerDef(l) && !l.builtin).length;
       const pIdx = defs.findIndex(d => isPanelsDef(d));
       const insertAt = abovePanels ? Math.max(0, pIdx) : (pIdx >= 0 ? pIdx + 1 : 0);
 
       const createdDefs = [];
       const createdCanvases = new Map();
+      const folderMap = new Map(parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
 
       if (flatten) {
         const merged = createLayerCanvas(preset.canvasW, preset.canvasH);
         const mCtx = merged.getContext('2d');
-        const folderMap = new Map(parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
         const bottomUp = [...selectedLayersTopDown].reverse();
         for (const lyr of bottomUp) {
-          if (!lyr.visible || lyr.empty) continue;
-          const pFld = lyr.parentId ? folderMap.get(lyr.parentId) : null;
-          if (pFld && !pFld.visible) continue;
+          if (lyr.empty || !lyr.canvas) continue;
+          const ancs = keepFolders ? getPsdItemAncestors(lyr, folderMap) : [];
+          if (!forceVisible && (!lyr.visible || ancs.some(f => !f.visible))) continue;
+          let effOp = lyr.opacity ?? 1;
+          for (const f of ancs) effOp *= (f.opacity ?? 1);
           mCtx.save();
-          mCtx.globalAlpha = (lyr.opacity ?? 1) * (pFld ? (pFld.opacity ?? 1) : 1);
+          mCtx.globalAlpha = effOp;
           mCtx.globalCompositeOperation = lyr.blendMode || 'source-over';
           mCtx.translate(tf.cx, tf.cy);
           mCtx.scale(tf.scale, tf.scale);
-          mCtx.drawImage(lyr.canvas, -parsed.width * 0.5, -parsed.height * 0.5);
+          mCtx.translate(-parsed.width * 0.5, -parsed.height * 0.5);
+          drawPsdItemIntoDocCtx(mCtx, lyr, parsed);
           mCtx.restore();
         }
         const newId = uid('lyr');
@@ -17575,21 +17903,23 @@ stageCanvas.addEventListener('pointerleave', () => {
           label: baseName,
           accent: CUSTOM_LAYER_COLORS[customCount % CUSTOM_LAYER_COLORS.length],
           visible: true, opacity: 1.0, blendMode: 'source-over', clipping: false,
-          whiteBorder: false, whiteBorderWidth: 6, builtin: false,
-          ownerPageId: state.project.pages[pageIdx]?.id || getCurrentPageId()
+          whiteBorder: false, whiteBorderWidth: 6, builtin: false
         });
         createdCanvases.set(newId, merged);
       } else {
         const psdFolderToNewId = new Map();
-        const psdFolderById = new Map(parsed.items.filter(it => it.type === 'folder').map(f => [f.id, f]));
         const selectedFolderIds = new Set();
         for (const l of selectedLayersTopDown) {
           let pid = l.parentId || null;
           while (pid && !selectedFolderIds.has(pid)) {
             selectedFolderIds.add(pid);
-            pid = psdFolderById.get(pid)?.parentId || null;
+            pid = folderMap.get(pid)?.parentId || null;
           }
         }
+
+        // Prevent every imported layer from ending up hidden when user imported only hidden PSD layers
+        const anyEffVis = selectedLayersTopDown.some(l => l.visible && (!keepFolders || getPsdItemAncestors(l, folderMap).every(f => f.visible)));
+        const effectiveForceVisible = forceVisible || !anyEffVis;
 
         for (const item of parsed.items) {
           if (item.type === 'folder') {
@@ -17603,14 +17933,13 @@ stageCanvas.addEventListener('pointerleave', () => {
               id: newFldId, type: 'folder', parentId: mappedFldParentId,
               label: item.name || 'PSDフォルダ',
               accent: '#f59e0b',
-              visible: item.visible,
+              visible: effectiveForceVisible ? true : item.visible,
               opacity: Math.max(0.05, Math.min(1, item.opacity ?? 1)),
               blendMode: item.blendMode || 'pass-through',
               clipping: !!item.clipping,
               collapsed: !!item.collapsed,
               whiteBorder: false,
-              builtin: false,
-              ownerPageId: state.project.pages[pageIdx]?.id || getCurrentPageId()
+              builtin: false
             });
           } else if (item.type === 'layer' && item.selected) {
             const newId = uid('lyr');
@@ -17623,9 +17952,12 @@ stageCanvas.addEventListener('pointerleave', () => {
             if (!item.empty && item.canvas) {
               const dCtx = destCanvas.getContext('2d');
               dCtx.save();
+              dCtx.imageSmoothingEnabled = true;
+              dCtx.imageSmoothingQuality = 'high';
               dCtx.translate(tf.cx, tf.cy);
               dCtx.scale(tf.scale, tf.scale);
-              dCtx.drawImage(item.canvas, -parsed.width * 0.5, -parsed.height * 0.5);
+              dCtx.translate(-parsed.width * 0.5, -parsed.height * 0.5);
+              drawPsdItemIntoDocCtx(dCtx, item, parsed);
               dCtx.restore();
             }
 
@@ -17633,18 +17965,30 @@ stageCanvas.addEventListener('pointerleave', () => {
               id: newId, type: 'layer', parentId: mappedParentId,
               label: item.name || `PSDレイヤー ${customCount}`,
               accent: CUSTOM_LAYER_COLORS[customCount % CUSTOM_LAYER_COLORS.length],
-              visible: item.visible,
+              visible: effectiveForceVisible ? true : item.visible,
               opacity: Math.max(0.05, Math.min(1, item.opacity ?? 1)),
               blendMode: item.blendMode || 'source-over',
               clipping: !!item.clipping,
               whiteBorder: false,
               whiteBorderWidth: 6,
-              builtin: false,
-              ownerPageId: state.project.pages[pageIdx]?.id || getCurrentPageId()
+              builtin: false
             });
             createdCanvases.set(newId, destCanvas);
           }
         }
+
+        // CRITICAL SAFETY: Prevent bottom-most imported item in root or each folder from clipping onto empty existing page layers (which causes invisible/white result!)
+        const importedByParent = new Map();
+        for (const d of createdDefs) {
+          const pk = d.parentId || '__ROOT__';
+          if (!importedByParent.has(pk)) importedByParent.set(pk, []);
+          importedByParent.get(pk).push(d);
+        }
+        importedByParent.forEach(group => {
+          if (group.length > 0) {
+            group[group.length - 1].clipping = false;
+          }
+        });
       }
 
       if (!createdDefs.length) return;
@@ -17653,16 +17997,15 @@ stageCanvas.addEventListener('pointerleave', () => {
       normalizeLayerDefs(defs);
 
       const newLayerIds = Array.from(createdCanvases.keys());
-      const targetPg = state.project.pages[pageIdx];
-      if (targetPg) {
-        if (!targetPg.canvases) targetPg.canvases = {};
-        for (const lyrId of newLayerIds) {
-          targetPg.canvases[lyrId] = createdCanvases.get(lyrId);
-        }
-        targetPg.activeLayer = newLayerIds[0] || targetPg.activeLayer;
+      if (!page.canvases) page.canvases = {};
+      for (const lyrId of newLayerIds) {
+        page.canvases[lyrId] = createdCanvases.get(lyrId);
       }
+      page.activeLayer = newLayerIds[0] || page.activeLayer;
 
       if (pageIdx === state.currentPageIdx) state.activeLayer = newLayerIds[0] || state.activeLayer;
+      clearBubbleMergeSession();
+      clearStrokeRenderCache();
       state.undoStack = [];
       state.redoStack = [];
       updateUndoButtons();
@@ -17675,7 +18018,7 @@ stageCanvas.addEventListener('pointerleave', () => {
 
     async function handlePsdFileForLayers(file) {
       if (!file || !state.project) return;
-      showToast(`PSD「${file.name}」を解析中...`, 1600);
+      showToast(`PSD「${file.name}」を解析中...`, 1800);
       try {
         const buffer = await file.arrayBuffer();
         const parsed = await parsePsdArrayBuffer(buffer);
