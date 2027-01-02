@@ -5983,6 +5983,7 @@
         stageCtx.drawImage(strokeRenderCache.aboveCanvas, 0, 0);
         if (state.wandSelection && state.wandSelection.overlayCanvas) stageCtx.drawImage(state.wandSelection.overlayCanvas, 0, 0);
         if (activeStroke && activeStroke.isFillPen) drawFillPenGuideOverlay(stageCtx, activeStroke);
+        if (activeStroke && activeStroke.isBubblePen) drawBubblePenGuideOverlay(stageCtx, activeStroke);
         drawSnapGuides(stageCtx, layout);
         drawToneFocusGuide(stageCtx, layout);
         stageCtx.restore();
@@ -6156,6 +6157,9 @@
       drawToneFocusGuide(stageCtx, layout);
       if (activeStroke && activeStroke.isFillPen) {
         drawFillPenGuideOverlay(stageCtx, activeStroke);
+      }
+      if (activeStroke && activeStroke.isBubblePen) {
+        drawBubblePenGuideOverlay(stageCtx, activeStroke);
       }
       if (layerMoveState) {
         drawLayerMoveOverlay(stageCtx, layerMoveState, layout);
@@ -7704,8 +7708,13 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
           h: analyticEllipse.ry * 2
         };
       } else {
-        pts = simplifyBubbleFreehandPoints(raw, 6);
+        pts = simplifyBubbleFreehandPoints(raw, 5);
         if (pts.length < 3) return null;
+        // If user ended very close to the start point, smooth the seam to avoid a pinch/knot
+        if (pts.length >= 4 && Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].y - pts[0].y) < 12) {
+          pts[0] = { x: (pts[0].x + pts[pts.length - 1].x) * 0.5, y: (pts[0].y + pts[pts.length - 1].y) * 0.5, sharp: false };
+          pts.pop();
+        }
         bounds = getPointsBounds(pts);
         if (bounds.w < 4 && bounds.h < 4) return null;
       }
@@ -7735,8 +7744,59 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       return bubbleMergeSession.shapes.some(prev => bubbleBoxesOverlap(prev.bounds, candidateShape.bounds, pad));
     }
 
+    function isBubblePenFreehand(stroke) {
+      if (!stroke || !stroke.isBubblePen) return false;
+      const drawShape = stroke.bubbleDrawShape || 'freehand';
+      return drawShape === 'freehand' && !stroke.isShiftKey;
+    }
+
     function renderActiveBubblePenPreview(stroke, layout) {
       if (!stroke || !stroke.isBubblePen || !stroke.previewCanvas) return;
+
+      // Freehand mode: draw an ordinary open pen stroke while dragging; close & fill on pointerup
+      if (isBubblePenFreehand(stroke)) {
+        const ctx = stroke.previewCanvas.getContext('2d');
+        ctx.clearRect(0, 0, stroke.previewCanvas.width, stroke.previewCanvas.height);
+        const raw = stroke.rawPoints || [];
+        if (raw.length > 0) {
+          const lw = Math.max(1, stroke.size || 4);
+          ctx.save();
+          ctx.strokeStyle = stroke.color || '#111827';
+          ctx.fillStyle = stroke.color || '#111827';
+          ctx.lineWidth = lw;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (raw.length === 1) {
+            ctx.beginPath();
+            ctx.arc(raw[0].x, raw[0].y, lw * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(raw[0].x, raw[0].y);
+            if (raw.length === 2) {
+              ctx.lineTo(raw[1].x, raw[1].y);
+            } else {
+              for (let i = 1; i < raw.length - 1; i++) {
+                const mx = (raw[i].x + raw[i + 1].x) * 0.5;
+                const my = (raw[i].y + raw[i + 1].y) * 0.5;
+                ctx.quadraticCurveTo(raw[i].x, raw[i].y, mx, my);
+              }
+              const last = raw[raw.length - 1];
+              ctx.lineTo(last.x, last.y);
+            }
+            ctx.stroke();
+          }
+          if (stroke.hasWandMask && state.wandSelection && state.wandSelection.maskCanvas) {
+            ctx.globalCompositeOperation = 'destination-in';
+            ctx.drawImage(state.wandSelection.maskCanvas, 0, 0);
+          }
+          ctx.restore();
+        }
+        stroke.isMerging = false;
+        stroke.mergeBaseCanvases = null;
+        return;
+      }
+
       const shape = buildBubbleShapeFromStroke(stroke);
       if (!shape) {
         const ctx = stroke.previewCanvas.getContext('2d');
@@ -7767,6 +7827,55 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
         stroke.mergeBaseCanvases = null;
         renderBubbleUnionToCanvas(stroke.previewCanvas, [shape], stroke.hasWandMask);
       }
+    }
+
+    function drawBubblePenGuideOverlay(ctx, stroke) {
+      if (!isBubblePenFreehand(stroke)) return;
+      const pts = stroke.rawPoints || [];
+      if (!pts.length) return;
+      const start = pts[0];
+      const end = pts[pts.length - 1];
+      const invScale = 1 / Math.max(0.2, state.view.scale);
+      const snapRadius = Math.max(18 * invScale, (stroke.size || 4) * 2.4);
+
+      let maxDistFromStart = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const d = Math.hypot(pts[i].x - start.x, pts[i].y - start.y);
+        if (d > maxDistFromStart) maxDistFromStart = d;
+      }
+      const endDist = Math.hypot(end.x - start.x, end.y - start.y);
+      const hasTraveled = pts.length >= 4 && maxDistFromStart > snapRadius * 1.05;
+      const nearStart = hasTraveled && endDist <= snapRadius;
+
+      ctx.save();
+      // Subtle dashed closing connector between current pen tip and start point (open-pen cue, no bag fill)
+      if (hasTraveled && endDist > 2) {
+        ctx.beginPath();
+        ctx.moveTo(end.x, end.y);
+        ctx.lineTo(start.x, start.y);
+        ctx.strokeStyle = nearStart ? 'rgba(16, 185, 129, 0.9)' : 'rgba(56, 189, 248, 0.42)';
+        ctx.lineWidth = (nearStart ? 2.2 : 1.5) * invScale;
+        ctx.setLineDash([6 * invScale, 5 * invScale]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Start-point anchor marker so the user can aim to connect both ends cleanly
+      const r = (nearStart ? 7.5 : 5) * invScale;
+      if (nearStart) {
+        ctx.beginPath();
+        ctx.arc(start.x, start.y, r * 1.75, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.24)';
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = nearStart ? '#10b981' : '#38bdf8';
+      ctx.lineWidth = 2.2 * invScale;
+      ctx.stroke();
+      ctx.restore();
     }
 
     function getPanelGutterForLine(x1, y1, x2, y2, overrideH = null, overrideV = null) {
@@ -12384,6 +12493,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
       };
 
       if (!isStraightLine && !isBubblePen && !isFillPen) applyRasterSegment(initWorldPt, { x: initWorldPt.x + 0.05, y: initWorldPt.y + 0.05 }, initPressure, now);
+      if (isBubblePen) activeStroke._previewDirty = true;
       requestRender();
     });
 
@@ -12569,7 +12679,7 @@ if (activeStroke.isTone && activeStroke.previewCanvas) {
             else pts[pts.length - 1] = wNow;
           } else {
             const last = pts[pts.length - 1];
-            if (Math.hypot(wNow.x - last.x, wNow.y - last.y) >= 3) pts.push(wNow);
+            if (Math.hypot(wNow.x - last.x, wNow.y - last.y) >= 2) pts.push(wNow);
           }
           activeStroke._previewDirty = true;
           requestRender(); return;
@@ -14313,7 +14423,7 @@ stageCanvas.addEventListener('pointerleave', () => {
           ? 'ドラッグで正円（Shift:楕円 / Alt:中央から）'
           : bShape === 'ellipse'
             ? 'ドラッグで楕円（Shift:正円 / Alt:中央から）'
-            : '囲って離すと完成（Shiftで楕円）';
+            : 'ペン線で描いて離すと両端をつないで完成（Shiftで楕円）';
 
         ctrl.innerHTML = `
           ${headerHtml}
